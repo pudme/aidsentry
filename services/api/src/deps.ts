@@ -9,14 +9,16 @@ import {
   SystemClock,
   tryConnectLocalDynamoDb,
 } from "@aidsentry/adapters/local";
-import type {
-  AuthVerifier,
-  Clock,
-  Db,
-  FileStore,
-  Mailer,
-  Payments,
-  Scheduler,
+import {
+  LocalAuthService,
+  OrgService,
+  type AuthVerifier,
+  type Clock,
+  type Db,
+  type FileStore,
+  type Mailer,
+  type Payments,
+  type Scheduler,
 } from "@aidsentry/core";
 
 export interface AppDeps {
@@ -25,10 +27,12 @@ export interface AppDeps {
   dbBackend: "memory" | "dynamodb-local";
   files: FileStore;
   mailer: LocalMailer | Mailer;
-  auth: LocalAuthVerifier | AuthVerifier;
+  auth: AuthVerifier;
   payments: Payments;
   clock: Clock;
   scheduler: Scheduler;
+  orgService: OrgService;
+  localAuthService?: LocalAuthService;
   localAuth?: LocalAuthVerifier;
   localMailer?: LocalMailer;
   fromEmail: string;
@@ -58,12 +62,16 @@ export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
     endpoint: process.env.DYNAMODB_ENDPOINT ?? "http://127.0.0.1:8000",
   });
 
-  const localAuth = new LocalAuthVerifier(jwtSecret);
+  const db = dynamo ?? new InMemoryDb();
+  const clock = new SystemClock();
   const localMailer = new LocalMailer(outboxDir, fromEmail);
+  const orgService = new OrgService(db, localMailer, clock, appUrl);
+  const localAuthService = new LocalAuthService(db, clock, jwtSecret, orgService);
+  const localAuth = new LocalAuthVerifier(jwtSecret);
 
   return {
     mode: "local",
-    db: dynamo ?? new InMemoryDb(),
+    db,
     dbBackend: dynamo ? "dynamodb-local" : "memory",
     files: new LocalFileStore({
       rootDir: s3Dir,
@@ -71,10 +79,14 @@ export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
       publicBaseUrl: process.env.API_PUBLIC_URL ?? "http://127.0.0.1:4317",
     }),
     mailer: localMailer,
-    auth: localAuth,
+    auth: {
+      verifyAccessToken: async (token: string) => localAuthService.verifyAccessToken(token),
+    },
     payments: new LocalPayments(),
-    clock: new SystemClock(),
+    clock,
     scheduler: new LocalScheduler(),
+    orgService,
+    localAuthService,
     localAuth,
     localMailer,
     fromEmail,

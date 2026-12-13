@@ -1,37 +1,35 @@
-import { Link, Route, Routes } from "react-router-dom";
+import { Route, Routes } from "react-router-dom";
+import { AuthProvider } from "./auth/AuthProvider";
+import { AppLayout } from "./layouts/AppLayout";
+import { PublicLayout } from "./layouts/PublicLayout";
+import { DashboardPage } from "./pages/DashboardPage";
 import { DevOutboxPage } from "./pages/DevOutboxPage";
-import { HomePage } from "./pages/HomePage";
+import { ForgotPasswordPage } from "./pages/ForgotPasswordPage";
+import { LandingPage } from "./pages/LandingPage";
+import { MfaChallengePage } from "./pages/MfaChallengePage";
+import { MfaSetupPage } from "./pages/MfaSetupPage";
+import { SignInPage } from "./pages/SignInPage";
+import { SignUpPage } from "./pages/SignUpPage";
+import { TeamPage } from "./pages/TeamPage";
 
 export function App() {
   return (
-    <div className="min-h-screen">
-      <header className="border-b border-[var(--line)] bg-[rgba(247,243,234,0.85)] backdrop-blur">
-        <div className="mx-auto flex max-w-5xl items-center justify-between px-6 py-4">
-          <Link
-            to="/"
-            className="text-xl font-semibold tracking-tight text-[var(--ink)] no-underline"
-          >
-            AidSentry
-          </Link>
-          <nav className="flex gap-4 text-sm">
-            <Link to="/" className="text-[var(--ink)] no-underline opacity-80 hover:opacity-100">
-              Home
-            </Link>
-            <Link
-              to="/dev/outbox"
-              className="text-[var(--ink)] no-underline opacity-80 hover:opacity-100"
-            >
-              Dev outbox
-            </Link>
-          </nav>
-        </div>
-      </header>
-      <main className="mx-auto max-w-5xl px-6 py-10">
-        <Routes>
-          <Route path="/" element={<HomePage />} />
+    <AuthProvider>
+      <Routes>
+        <Route element={<PublicLayout />}>
+          <Route path="/" element={<LandingPage />} />
+          <Route path="/sign-up" element={<SignUpPage />} />
+          <Route path="/sign-in" element={<SignInPage />} />
+          <Route path="/mfa-setup" element={<MfaSetupPage />} />
+          <Route path="/mfa" element={<MfaChallengePage />} />
+          <Route path="/forgot-password" element={<ForgotPasswordPage />} />
           <Route path="/dev/outbox" element={<DevOutboxPage />} />
-        </Routes>
-      </main>
-    </div>
+        </Route>
+        <Route path="/app" element={<AppLayout />}>
+          <Route index element={<DashboardPage />} />
+          <Route path="team" element={<TeamPage />} />
+        </Route>
+      </Routes>
+    </AuthProvider>
   );
 }

@@ -1,0 +1,185 @@
+import * as cdk from "aws-cdk-lib";
+import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
+import { Aspects } from "aws-cdk-lib";
+import { AwsSolutionsChecks } from "cdk-nag";
+import { describe, expect, it } from "vitest";
+import type { StageConfig } from "../config/types.js";
+import { ApiStack } from "../lib/api-stack.js";
+import { AuthStack } from "../lib/auth-stack.js";
+import { DataStack } from "../lib/data-stack.js";
+import { DomainStack } from "../lib/domain-stack.js";
+import { GithubOidcStack } from "../lib/github-oidc-stack.js";
+import { OpsStack } from "../lib/ops-stack.js";
+import { WebStack } from "../lib/web-stack.js";
+
+const baseConfig: StageConfig = {
+  stage: "dev",
+  enableWaf: false,
+  stripeMode: "test",
+  supportEmail: "support@example.com",
+  alarmEmail: "ops@example.com",
+};
+
+function synthNoDomain() {
+  const app = new cdk.App();
+  const env = { account: "000000000000", region: "us-east-1" };
+  const config = { ...baseConfig };
+  const data = new DataStack(app, "Data", { env, config });
+  const auth = new AuthStack(app, "Auth", { env, config });
+  const api = new ApiStack(app, "Api", {
+    env,
+    config,
+    table: data.table,
+    evidenceBucket: data.evidenceBucket,
+    documentsBucket: data.documentsBucket,
+    userPool: auth.userPool,
+    userPoolClient: auth.userPoolClient,
+  });
+  const web = new WebStack(app, "Web", {
+    env,
+    config,
+    encryptionKey: data.key,
+    httpApi: api.httpApi,
+    userPool: auth.userPool,
+    userPoolClient: auth.userPoolClient,
+    userPoolDomain: auth.userPoolDomain,
+  });
+  const ops = new OpsStack(app, "Ops", {
+    env,
+    config,
+    apiFunction: api.apiFunction,
+    httpApi: api.httpApi,
+  });
+  const oidc = new GithubOidcStack(app, "Oidc", { env, config });
+  Aspects.of(app).add(new AwsSolutionsChecks({ verbose: true }));
+  return { data, auth, api, web, ops, oidc };
+}
+
+function synthWithDomain() {
+  const app = new cdk.App();
+  const env = { account: "000000000000", region: "us-east-1" };
+  const config: StageConfig = {
+    ...baseConfig,
+    appDomain: "example.test",
+    hostedZoneId: "Z00000000000000000000",
+    fromEmail: "noreply@example.test",
+  };
+  const data = new DataStack(app, "Data", { env, config });
+  const domain = new DomainStack(app, "Domain", { env, config });
+  const auth = new AuthStack(app, "Auth", {
+    env,
+    config,
+    authCertificate: domain.certificate,
+  });
+  const api = new ApiStack(app, "Api", {
+    env,
+    config,
+    table: data.table,
+    evidenceBucket: data.evidenceBucket,
+    documentsBucket: data.documentsBucket,
+    userPool: auth.userPool,
+    userPoolClient: auth.userPoolClient,
+  });
+  const web = new WebStack(app, "Web", {
+    env,
+    config,
+    encryptionKey: data.key,
+    httpApi: api.httpApi,
+    userPool: auth.userPool,
+    userPoolClient: auth.userPoolClient,
+    userPoolDomain: auth.userPoolDomain,
+    certificate: domain.certificate,
+  });
+  Aspects.of(app).add(new AwsSolutionsChecks({ verbose: true }));
+  return { data, domain, auth, web };
+}
+
+describe("Phase 1 infra — no domain", () => {
+  it("has no Route53 records or ACM certificates", () => {
+    const stacks = synthNoDomain();
+    for (const stack of Object.values(stacks)) {
+      const template = Template.fromStack(stack);
+      expect(template.findResources("AWS::Route53::RecordSet")).toEqual({});
+      expect(template.findResources("AWS::CertificateManager::Certificate")).toEqual({});
+    }
+  });
+
+  it("requires Cognito MFA and blocks client writes to custom:orgId", () => {
+    const { auth } = synthNoDomain();
+    const template = Template.fromStack(auth);
+    template.hasResourceProperties("AWS::Cognito::UserPool", {
+      MfaConfiguration: "ON",
+    });
+    const clients = template.findResources("AWS::Cognito::UserPoolClient");
+    const client = Object.values(clients)[0] as {
+      Properties: { WriteAttributes?: string[] };
+    };
+    const writeAttrs = client.Properties.WriteAttributes ?? [];
+    expect(writeAttrs).not.toContain("custom:orgId");
+  });
+
+  it("encrypts buckets with CMK and blocks public access; table has PITR", () => {
+    const { data, web } = synthNoDomain();
+    const dataTemplate = Template.fromStack(data);
+    dataTemplate.hasResourceProperties("AWS::DynamoDB::Table", {
+      PointInTimeRecoverySpecification: { PointInTimeRecoveryEnabled: true },
+    });
+    dataTemplate.resourceCountIs("AWS::S3::Bucket", 2);
+    const webTemplate = Template.fromStack(web);
+    webTemplate.resourceCountIs("AWS::S3::Bucket", 1);
+    for (const template of [dataTemplate, webTemplate]) {
+      const buckets = template.findResources("AWS::S3::Bucket");
+      for (const bucket of Object.values(buckets)) {
+        const props = (bucket as { Properties: Record<string, unknown> }).Properties;
+        expect(props.BucketEncryption).toBeTruthy();
+        expect(props.PublicAccessBlockConfiguration).toEqual({
+          BlockPublicAcls: true,
+          BlockPublicPolicy: true,
+          IgnorePublicAcls: true,
+          RestrictPublicBuckets: true,
+        });
+      }
+    }
+  });
+
+  it("has no unsuppressed cdk-nag AwsSolutions errors", () => {
+    const stacks = synthNoDomain();
+    for (const stack of Object.values(stacks)) {
+      const errors = Annotations.fromStack(stack).findError(
+        "*",
+        Match.stringLikeRegexp("AwsSolutions-"),
+      );
+      expect(errors, stack.stackName).toHaveLength(0);
+    }
+  });
+});
+
+describe("Phase 1 infra — with domain", () => {
+  it("creates cert, aliases, Cognito custom domain, SES DKIM/SPF/DMARC records", () => {
+    const { domain, auth, web } = synthWithDomain();
+    const domainTemplate = Template.fromStack(domain);
+    domainTemplate.resourceCountIs("AWS::CertificateManager::Certificate", 1);
+    domainTemplate.hasResourceProperties("AWS::SES::EmailIdentity", Match.anyValue());
+    const records = domainTemplate.findResources("AWS::Route53::RecordSet");
+    const recordJson = JSON.stringify(records);
+    expect(recordJson.toLowerCase()).toContain("dmarc");
+    expect(recordJson.toLowerCase()).toContain("spf");
+
+    const authTemplate = Template.fromStack(auth);
+    authTemplate.hasResourceProperties("AWS::Cognito::UserPoolDomain", {
+      CustomDomainConfig: Match.objectLike({
+        CertificateArn: Match.anyValue(),
+      }),
+    });
+
+    const webTemplate = Template.fromStack(web);
+    webTemplate.hasResourceProperties("AWS::CloudFront::Distribution", {
+      DistributionConfig: Match.objectLike({
+        Aliases: Match.arrayWith(["example.test", "www.example.test"]),
+      }),
+    });
+    expect(
+      Object.keys(webTemplate.findResources("AWS::Route53::RecordSet")).length,
+    ).toBeGreaterThan(0);
+  });
+});

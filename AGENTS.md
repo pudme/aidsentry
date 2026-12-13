@@ -7,6 +7,7 @@ A school signs up, answers a plain-language onboarding questionnaire (~30 questi
 
 ### HOW WE WORK: CODE FIRST, NO INFRASTRUCTURE YET
 There is no AWS account, no Stripe account, no SES, no domain yet, and there won't be until all code is finished. Therefore:
+- "Local" means this workspace and GitHub Actions — not Michael's computer. Write all AWS code for real (SDK clients, CDK constructs, IAM, Cognito, SES, S3, DynamoDB, etc.); just do not deploy it or require AWS credentials.
 - Every phase must be completed and verified entirely locally and in GitHub Actions with no cloud credentials.
 - Infra is verified with cdk synth, CDK assertion tests (aws-cdk-lib/assertions) and cdk-nag. Never require cdk deploy, cdk bootstrap, or an AWS account ID (use a dummy env {account: '000000000000', region: 'us-east-1'} for synth).
 - All AWS/Stripe/email calls go through adapter interfaces in packages/core/ports with two implementations: real (AWS SDK v3 / Stripe SDK / SES) and local/mock. Selected by AIDSENTRY_MODE=local|aws.

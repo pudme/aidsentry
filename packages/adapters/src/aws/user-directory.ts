@@ -1,11 +1,14 @@
 import {
   AdminAddUserToGroupCommand,
   AdminCreateUserCommand,
+  AdminGetUserCommand,
   AdminUpdateUserAttributesCommand,
   CognitoIdentityProviderClient,
 } from "@aws-sdk/client-cognito-identity-provider";
 import {
   AppError,
+  RoleSchema,
+  type DirectoryOrgMembership,
   type InviteDirectoryUserInput,
   type InviteDirectoryUserResult,
   type SetUserOrgClaimsInput,
@@ -80,5 +83,32 @@ export class AwsUserDirectory implements UserDirectory {
         GroupName: input.group,
       }),
     );
+  }
+
+  async getUserOrgClaims(userId: string): Promise<DirectoryOrgMembership | null> {
+    try {
+      const result = await this.client.send(
+        new AdminGetUserCommand({
+          UserPoolId: this.userPoolId,
+          Username: userId,
+        }),
+      );
+      const attrs = Object.fromEntries(
+        (result.UserAttributes ?? [])
+          .filter(
+            (attr): attr is { Name: string; Value: string } =>
+              Boolean(attr.Name) && Boolean(attr.Value),
+          )
+          .map((attr) => [attr.Name, attr.Value]),
+      );
+      const orgId = attrs["custom:orgId"]?.trim();
+      const roleRaw = attrs["custom:role"]?.trim();
+      if (!orgId || !roleRaw) {
+        return null;
+      }
+      return { orgId, role: RoleSchema.parse(roleRaw) };
+    } catch {
+      return null;
+    }
   }
 }

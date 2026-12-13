@@ -22,6 +22,8 @@ const config = {
   ...devConfig,
   appDomain: process.env.APP_DOMAIN || devConfig.appDomain,
   hostedZoneId: process.env.HOSTED_ZONE_ID || devConfig.hostedZoneId,
+  fromEmail: process.env.FROM_EMAIL || devConfig.fromEmail,
+  supportEmail: process.env.SUPPORT_EMAIL || devConfig.supportEmail,
 };
 
 const hasDomain = Boolean(config.appDomain && config.hostedZoneId);
@@ -37,6 +39,9 @@ const auth = new AuthStack(app, `AidSentry-Auth-${config.stage}`, {
   config,
   table: data.table,
   authCertificate: domain?.certificate,
+  appUrlParamName: data.appUrlParamName,
+  fromEmailParamName: data.fromEmailParamName,
+  supportEmailParamName: data.supportEmailParamName,
 });
 
 const api = new ApiStack(app, `AidSentry-Api-${config.stage}`, {
@@ -47,6 +52,9 @@ const api = new ApiStack(app, `AidSentry-Api-${config.stage}`, {
   documentsBucket: data.documentsBucket,
   userPool: auth.userPool,
   userPoolClient: auth.userPoolClient,
+  appUrlParamName: data.appUrlParamName,
+  fromEmailParamName: data.fromEmailParamName,
+  supportEmailParamName: data.supportEmailParamName,
 });
 
 new WebStack(app, `AidSentry-Web-${config.stage}`, {
@@ -58,6 +66,8 @@ new WebStack(app, `AidSentry-Web-${config.stage}`, {
   userPoolClient: auth.userPoolClient,
   userPoolDomain: auth.userPoolDomain,
   certificate: domain?.certificate,
+  appUrlParamName: data.appUrlParamName,
+  supportEmailParamName: data.supportEmailParamName,
 });
 
 new OpsStack(app, `AidSentry-Ops-${config.stage}`, {

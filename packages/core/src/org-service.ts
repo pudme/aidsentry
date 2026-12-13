@@ -24,6 +24,9 @@ function metaSk(): string {
 function inviteSk(inviteId: string): string {
   return `INVITE#${inviteId}`;
 }
+function userIdPk(userId: string): string {
+  return `USERID#${userId}`;
+}
 
 export interface CreateOrgWithOwnerInput {
   orgName: string;
@@ -93,8 +96,37 @@ export class OrgService {
       },
       conditionExpression: "attribute_not_exists(PK)",
     });
+    await this.db.put({
+      item: {
+        PK: userIdPk(user.userId),
+        SK: metaSk(),
+        entityType: "UserMembership",
+        userId: user.userId,
+        orgId,
+        role: user.role,
+        email: user.email,
+      },
+      conditionExpression: "attribute_not_exists(PK)",
+    });
 
     return { org, user };
+  }
+
+  async findMembershipByUserId(userId: string): Promise<{ org: Org; user: User } | null> {
+    const membership = await this.db.get(userIdPk(userId), metaSk());
+    if (!membership?.orgId) {
+      return null;
+    }
+    const orgId = String(membership.orgId);
+    const orgItem = await this.db.get(orgPk(orgId), metaSk());
+    const userItem = await this.db.get(orgPk(orgId), userSk(userId));
+    if (!orgItem || orgItem.entityType !== "Org" || !userItem || userItem.entityType !== "User") {
+      return null;
+    }
+    return {
+      org: OrgSchema.parse(orgItem),
+      user: UserSchema.parse(userItem),
+    };
   }
 
   async getOrg(claims: AuthClaims, orgId: string): Promise<Org> {
@@ -220,13 +252,42 @@ export class OrgService {
     email: string;
     name: string;
     orgName: string;
-  }): Promise<{ org: Org; user: User }> {
-    const existing = await this.db.queryGsi1({
+  }): Promise<{ org: Org; user: User; alreadyProvisioned: boolean }> {
+    const byUserId = await this.findMembershipByUserId(input.userId);
+    if (byUserId) {
+      return { ...byUserId, alreadyProvisioned: true };
+    }
+
+    if (this.userDirectory) {
+      const directoryClaims = await this.userDirectory.getUserOrgClaims(input.userId);
+      if (directoryClaims?.orgId) {
+        const orgItem = await this.db.get(orgPk(directoryClaims.orgId), metaSk());
+        const userItem = await this.db.get(orgPk(directoryClaims.orgId), userSk(input.userId));
+        if (orgItem?.entityType === "Org" && userItem?.entityType === "User") {
+          return {
+            org: OrgSchema.parse(orgItem),
+            user: UserSchema.parse(userItem),
+            alreadyProvisioned: true,
+          };
+        }
+      }
+    }
+
+    const byEmail = await this.db.queryGsi1({
       pk: `EMAIL#${input.email.toLowerCase()}`,
       limit: 1,
     });
-    if (existing.items.some((item) => item.entityType === "User")) {
-      throw new AppError("CONFLICT", "User already belongs to an organization", 409);
+    const emailUser = byEmail.items.find((item) => item.entityType === "User");
+    if (emailUser) {
+      const orgId = String(emailUser.orgId);
+      const orgItem = await this.db.get(orgPk(orgId), metaSk());
+      if (orgItem?.entityType === "Org") {
+        return {
+          org: OrgSchema.parse(orgItem),
+          user: UserSchema.parse(emailUser),
+          alreadyProvisioned: true,
+        };
+      }
     }
 
     const created = await this.createOrgWithOwner({
@@ -247,7 +308,7 @@ export class OrgService {
       await this.userDirectory.addUserToGroup({ userId: input.userId, group: "owner" });
     }
 
-    return created;
+    return { ...created, alreadyProvisioned: false };
   }
 
   async updateUserRole(claims: AuthClaims, userId: string, role: Role): Promise<User> {

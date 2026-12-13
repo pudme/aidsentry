@@ -1,12 +1,14 @@
 import { randomUUID } from "node:crypto";
 import type {
   Db,
+  DirectoryOrgMembership,
   InviteDirectoryUserInput,
   InviteDirectoryUserResult,
   SetUserOrgClaimsInput,
   UserDirectory,
   Role,
 } from "@aidsentry/core";
+import { RoleSchema } from "@aidsentry/core";
 
 /**
  * Local directory: records invited Cognito-like users in the DB for tests.
@@ -28,6 +30,11 @@ export class LocalUserDirectory implements UserDirectory {
         orgId: input.orgId,
         role: input.role,
       },
+    });
+    await this.setUserOrgClaims({
+      userId,
+      orgId: input.orgId,
+      role: input.role,
     });
     return { userId };
   }
@@ -55,5 +62,16 @@ export class LocalUserDirectory implements UserDirectory {
         group: input.group,
       },
     });
+  }
+
+  async getUserOrgClaims(userId: string): Promise<DirectoryOrgMembership | null> {
+    const item = await this.db.get(`DIR_CLAIMS#${userId}`, "META");
+    if (!item?.orgId || !item.role) {
+      return null;
+    }
+    return {
+      orgId: String(item.orgId),
+      role: RoleSchema.parse(item.role),
+    };
   }
 }

@@ -8,6 +8,7 @@ import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
 import * as route53 from "aws-cdk-lib/aws-route53";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 import { NagSuppressions } from "cdk-nag";
 import type { Construct } from "constructs";
 import type { StageConfig } from "../config/types.js";
@@ -19,6 +20,9 @@ export interface AuthStackProps extends cdk.StackProps {
   table: dynamodb.ITable;
   /** Shared cert covering auth.<domain> when custom domain is enabled. */
   authCertificate?: certificatemanager.ICertificate;
+  appUrlParamName: string;
+  fromEmailParamName: string;
+  supportEmailParamName: string;
 }
 
 export class AuthStack extends cdk.Stack {
@@ -60,8 +64,9 @@ export class AuthStack extends cdk.Stack {
       environment: {
         AIDSENTRY_MODE: "aws",
         TABLE_NAME: props.table.tableName,
-        FROM_EMAIL: config.fromEmail ?? "noreply@example.com",
-        APP_URL: config.appDomain ? `https://${config.appDomain}` : "https://example.com",
+        APP_URL_PARAM: props.appUrlParamName,
+        FROM_EMAIL_PARAM: props.fromEmailParamName,
+        SUPPORT_EMAIL_PARAM: props.supportEmailParamName,
       },
       bundling: {
         minify: true,
@@ -71,6 +76,11 @@ export class AuthStack extends cdk.Stack {
       },
     });
     props.table.grantReadWriteData(this.postConfirmationFunction);
+    this.grantSsmRead(this.postConfirmationFunction, [
+      props.appUrlParamName,
+      props.fromEmailParamName,
+      props.supportEmailParamName,
+    ]);
 
     this.userPool = new cognito.UserPool(this, "UserPool", {
       userPoolName: `aidsentry-${config.stage}`,
@@ -84,7 +94,8 @@ export class AuthStack extends cdk.Stack {
         requireDigits: true,
         requireSymbols: true,
       },
-      featurePlan: cognito.FeaturePlan.LITE,
+      // ESSENTIALS required for Pre Token Generation V2_0 access-token claim overrides.
+      featurePlan: cognito.FeaturePlan.ESSENTIALS,
       mfa: cognito.Mfa.REQUIRED,
       mfaSecondFactor: { otp: true, sms: false },
       accountRecovery: cognito.AccountRecovery.EMAIL_ONLY,
@@ -93,16 +104,25 @@ export class AuthStack extends cdk.Stack {
         role: new cognito.StringAttribute({ mutable: true, minLen: 1, maxLen: 32 }),
       },
       lambdaTriggers: {
-        preTokenGeneration: this.preTokenFunction,
         postConfirmation: this.postConfirmationFunction,
       },
       removalPolicy: config.stage === "prod" ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY,
     });
 
+    this.userPool.addTrigger(
+      cognito.UserPoolOperation.PRE_TOKEN_GENERATION_CONFIG,
+      this.preTokenFunction,
+      cognito.LambdaVersion.V2_0,
+    );
+
     // Resource wildcard avoids a Lambda↔UserPool cycle (pool triggers reference the function).
     this.postConfirmationFunction.addToRolePolicy(
       new iam.PolicyStatement({
-        actions: ["cognito-idp:AdminUpdateUserAttributes", "cognito-idp:AdminAddUserToGroup"],
+        actions: [
+          "cognito-idp:AdminUpdateUserAttributes",
+          "cognito-idp:AdminAddUserToGroup",
+          "cognito-idp:AdminGetUser",
+        ],
         resources: [`arn:aws:cognito-idp:${this.region}:${this.account}:userpool/*`],
       }),
     );
@@ -191,8 +211,19 @@ export class AuthStack extends cdk.Stack {
       {
         id: "AwsSolutions-COG8",
         reason:
-          "Cognito Plus/advanced security is deferred for cheap-by-default (<$25/mo). MFA is required; enable Plus after revenue justifies it.",
+          "FeaturePlan.ESSENTIALS (not Plus) is required for Pre Token Generation V2_0 access-token claim overrides used by the API. Plus advanced security remains deferred for cost; MFA is required.",
       },
     ]);
+  }
+
+  private grantSsmRead(fn: lambda.IFunction, paramNames: string[]): void {
+    for (const name of paramNames) {
+      const param = ssm.StringParameter.fromStringParameterName(
+        this,
+        `Param${name.replace(/[^a-zA-Z0-9]/g, "")}`,
+        name,
+      );
+      param.grantRead(fn);
+    }
   }
 }

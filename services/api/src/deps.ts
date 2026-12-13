@@ -51,8 +51,8 @@ function requireLocalMode(): void {
 export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
   requireLocalMode();
 
-  const fromEmail = process.env.FROM_EMAIL ?? "noreply@example.com";
-  const supportEmail = process.env.SUPPORT_EMAIL ?? "support@example.com";
+  const fromEmail = process.env.FROM_EMAIL ?? "noreply@aidsentry.local";
+  const supportEmail = process.env.SUPPORT_EMAIL ?? "support@aidsentry.local";
   const appUrl = process.env.APP_URL ?? "http://127.0.0.1:4318";
   const jwtSecret = process.env.LOCAL_JWT_SECRET ?? "dev-only-change-me-not-a-secret";
   const outboxDir = path.join(repoRoot, ".local", "outbox");

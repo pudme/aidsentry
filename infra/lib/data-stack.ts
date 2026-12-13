@@ -2,6 +2,7 @@ import * as cdk from "aws-cdk-lib";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as kms from "aws-cdk-lib/aws-kms";
 import * as s3 from "aws-cdk-lib/aws-s3";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 import { NagSuppressions } from "cdk-nag";
 import type { Construct } from "constructs";
 import type { StageConfig } from "../config/types.js";
@@ -15,12 +16,32 @@ export class DataStack extends cdk.Stack {
   readonly table: dynamodb.Table;
   readonly evidenceBucket: s3.Bucket;
   readonly documentsBucket: s3.Bucket;
+  readonly fromEmailParamName: string;
+  readonly supportEmailParamName: string;
+  readonly appUrlParamName: string;
 
   constructor(scope: Construct, id: string, props: DataStackProps) {
     super(scope, id, props);
     const { config } = props;
     const isProd = config.stage === "prod";
     const removal = isProd ? cdk.RemovalPolicy.RETAIN : cdk.RemovalPolicy.DESTROY;
+
+    this.appUrlParamName = `/aidsentry/${config.stage}/appUrl`;
+    this.fromEmailParamName = `/aidsentry/${config.stage}/fromEmail`;
+    this.supportEmailParamName = `/aidsentry/${config.stage}/supportEmail`;
+
+    // Values must be set for real deploys (FROM_EMAIL/SUPPORT_EMAIL env or console).
+    // "unset" makes loadColdStartConfig fail closed until operators fill them in.
+    new ssm.StringParameter(this, "FromEmailParam", {
+      parameterName: this.fromEmailParamName,
+      stringValue: config.fromEmail ?? "unset",
+      description: "Transactional From address for AidSentry SES",
+    });
+    new ssm.StringParameter(this, "SupportEmailParam", {
+      parameterName: this.supportEmailParamName,
+      stringValue: config.supportEmail ?? "unset",
+      description: "Support inbox shown in product copy",
+    });
 
     this.key = new kms.Key(this, "DataKey", {
       enableKeyRotation: true,

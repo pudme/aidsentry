@@ -16,7 +16,7 @@ import type { AppDeps } from "./deps.js";
 function testDeps(mode: "local" | "aws" = "local"): AppDeps {
   const db = new InMemoryDb();
   const clock = new SystemClock();
-  const localMailer = new LocalMailer("/tmp/aidsentry-test-outbox", "noreply@example.com");
+  const localMailer = new LocalMailer("/tmp/aidsentry-test-outbox", "noreply@aidsentry.local");
   const userDirectory = new LocalUserDirectory(db);
   const orgService = new OrgService(db, localMailer, clock, "http://127.0.0.1:4318", userDirectory);
   const localAuthService = new LocalAuthService(db, clock, "test-secret", orgService);
@@ -41,8 +41,8 @@ function testDeps(mode: "local" | "aws" = "local"): AppDeps {
     localAuthService: mode === "local" ? localAuthService : undefined,
     localAuth: mode === "local" ? localAuth : undefined,
     localMailer: mode === "local" ? localMailer : undefined,
-    fromEmail: "noreply@example.com",
-    supportEmail: "support@example.com",
+    fromEmail: "noreply@aidsentry.local",
+    supportEmail: "support@aidsentry.local",
     appUrl: "http://127.0.0.1:4318",
   };
 }
@@ -245,5 +245,47 @@ describe("auth and tenant isolation", () => {
     if (!mailer) throw new Error("expected localMailer");
     const emails = await mailer.list();
     expect(emails.some((e) => e.to === "invited@school.example")).toBe(true);
+  });
+
+  it("bootstrap twice with a stale token (no orgId claim) yields one org", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    const userId = "user_stale_bootstrap";
+    deps.auth = {
+      verifyAccessToken: async () => ({
+        userId,
+        email: "stale@school.test",
+      }),
+    };
+
+    const first = await app.request("/api/org/bootstrap", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer stale-token",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ orgName: "Stale School", name: "Stale Owner" }),
+    });
+    expect(first.status).toBe(201);
+    const firstBody = (await first.json()) as { org: { orgId: string } };
+
+    const second = await app.request("/api/org/bootstrap", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer stale-token",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ orgName: "Different School", name: "Other Name" }),
+    });
+    expect(second.status).toBe(200);
+    const secondBody = (await second.json()) as {
+      org: { orgId: string };
+      alreadyProvisioned: boolean;
+    };
+    expect(secondBody.alreadyProvisioned).toBe(true);
+    expect(secondBody.org.orgId).toBe(firstBody.org.orgId);
+
+    const membership = await deps.orgService.findMembershipByUserId(userId);
+    expect(membership?.org.orgId).toBe(firstBody.org.orgId);
   });
 });

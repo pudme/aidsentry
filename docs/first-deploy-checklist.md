@@ -5,9 +5,11 @@ Items that can only be verified after cloud accounts exist. Not part of phase ac
 - [ ] AWS account + CDK bootstrap in `us-east-1`
 - [ ] GitHub OIDC deploy role trust confirmed for `pudme/aidsentry`
 - [ ] SSM SecureString parameters for Stripe secrets
-- [ ] SES identity (email or domain) moved out of sandbox
+- [ ] Set SSM String params `/aidsentry/{stage}/fromEmail` and `/aidsentry/{stage}/supportEmail` (or pass `FROM_EMAIL` / `SUPPORT_EMAIL` at synth so DataStack seeds them). Leave neither as `unset` before serving traffic — Lambdas throw on cold start otherwise
+- [ ] Confirm `/aidsentry/{stage}/appUrl` after WebStack deploy (CloudFront URL or `https://{APP_DOMAIN}`)
+- [ ] SES identity (email or domain) moved out of sandbox; verify From address matches `fromEmail` SSM
 - [ ] Cognito hosted UI / custom domain smoke test + MFA enrollment
-- [ ] Pre-token-generation Lambda sets `orgId`/`role` claims after signup
+- [ ] Pre-token-generation V2_0 puts `orgId`/`role` on **access** and ID tokens after signup/bootstrap
 - [ ] CloudFront `/api/*` proxy to HTTP API (no CORS needed)
 - [ ] Stripe webhook endpoint registered to `<APP_URL>/api/stripe/webhook`
 - [ ] Enable `.github/workflows/deploy.yml` (`if: false` → real deploy job)

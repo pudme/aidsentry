@@ -23,11 +23,11 @@ export function createLambdaHandler(deps: AppDeps) {
   return handle(app);
 }
 
-let cachedHandler: ReturnType<typeof createLambdaHandler> | undefined;
+let cachedHandler: Promise<ReturnType<typeof createLambdaHandler>> | undefined;
 
 function getHandler() {
   if (!cachedHandler) {
-    cachedHandler = createLambdaHandler(createAwsDeps());
+    cachedHandler = createAwsDeps().then((deps) => createLambdaHandler(deps));
   }
   return cachedHandler;
 }
@@ -48,8 +48,9 @@ function authorizerClaimsFromEvent(event: HttpApiJwtEvent): Record<string, strin
 
 export const handler = async (event: HttpApiJwtEvent, context: unknown) => {
   assertAwsMode();
+  const h = await getHandler();
   return awsRequestContext.run({ authorizerClaims: authorizerClaimsFromEvent(event) }, () =>
     // hono/aws-lambda accepts API Gateway HTTP API events; cast at the boundary.
-    getHandler()(event as never, context as never),
+    h(event as never, context as never),
   );
 };

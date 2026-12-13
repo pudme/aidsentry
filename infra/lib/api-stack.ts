@@ -9,6 +9,7 @@ import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
 import * as s3 from "aws-cdk-lib/aws-s3";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 import { NagSuppressions } from "cdk-nag";
 import type { Construct } from "constructs";
 import type { StageConfig } from "../config/types.js";
@@ -22,6 +23,9 @@ export interface ApiStackProps extends cdk.StackProps {
   documentsBucket: s3.IBucket;
   userPool: cognito.IUserPool;
   userPoolClient: cognito.IUserPoolClient;
+  appUrlParamName: string;
+  fromEmailParamName: string;
+  supportEmailParamName: string;
 }
 
 export class ApiStack extends cdk.Stack {
@@ -50,9 +54,9 @@ export class ApiStack extends cdk.Stack {
         USER_POOL_ID: props.userPool.userPoolId,
         USER_POOL_CLIENT_ID: props.userPoolClient.userPoolClientId,
         STAGE: config.stage,
-        FROM_EMAIL: config.fromEmail ?? "noreply@example.com",
-        SUPPORT_EMAIL: config.supportEmail ?? "support@example.com",
-        APP_URL: config.appDomain ? `https://${config.appDomain}` : "https://example.com",
+        APP_URL_PARAM: props.appUrlParamName,
+        FROM_EMAIL_PARAM: props.fromEmailParamName,
+        SUPPORT_EMAIL_PARAM: props.supportEmailParamName,
       },
       bundling: {
         minify: true,
@@ -70,7 +74,21 @@ export class ApiStack extends cdk.Stack {
       "cognito-idp:AdminCreateUser",
       "cognito-idp:AdminAddUserToGroup",
       "cognito-idp:AdminUpdateUserAttributes",
+      "cognito-idp:AdminGetUser",
     );
+
+    for (const name of [
+      props.appUrlParamName,
+      props.fromEmailParamName,
+      props.supportEmailParamName,
+    ]) {
+      const param = ssm.StringParameter.fromStringParameterName(
+        this,
+        `Param${name.replace(/[^a-zA-Z0-9]/g, "")}`,
+        name,
+      );
+      param.grantRead(this.apiFunction);
+    }
 
     const issuer = `https://cognito-idp.${this.region}.amazonaws.com/${props.userPool.userPoolId}`;
     const authorizer = new apigwAuthorizers.HttpJwtAuthorizer("CognitoAuthorizer", issuer, {
@@ -121,7 +139,7 @@ export class ApiStack extends cdk.Stack {
         {
           id: "AwsSolutions-IAM4",
           reason:
-            "API Lambda uses AWS managed basic execution role plus least-privilege grants on table/buckets/Cognito.",
+            "API Lambda uses AWS managed basic execution role plus least-privilege grants on table/buckets/Cognito/SSM.",
           appliesTo: [
             "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
           ],

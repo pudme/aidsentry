@@ -8,6 +8,7 @@ import * as route53 from "aws-cdk-lib/aws-route53";
 import * as route53_targets from "aws-cdk-lib/aws-route53-targets";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import * as s3deploy from "aws-cdk-lib/aws-s3-deployment";
+import * as ssm from "aws-cdk-lib/aws-ssm";
 import { NagSuppressions } from "cdk-nag";
 import type { Construct } from "constructs";
 import type { StageConfig } from "../config/types.js";
@@ -21,6 +22,8 @@ export interface WebStackProps extends cdk.StackProps {
   userPoolClient: cognito.IUserPoolClient;
   userPoolDomain: cognito.IUserPoolDomain;
   certificate?: certificatemanager.ICertificate;
+  appUrlParamName: string;
+  supportEmailParamName: string;
 }
 
 export class WebStack extends cdk.Stack {
@@ -134,6 +137,22 @@ export class WebStack extends cdk.Stack {
         : {}),
     });
 
+    const appUrl =
+      hasDomain && config.appDomain
+        ? `https://${config.appDomain}`
+        : `https://${this.distribution.distributionDomainName}`;
+
+    new ssm.StringParameter(this, "AppUrlParam", {
+      parameterName: props.appUrlParamName,
+      stringValue: appUrl,
+      description: "Public app URL (custom domain or CloudFront)",
+    });
+
+    const supportEmail = ssm.StringParameter.valueForStringParameter(
+      this,
+      props.supportEmailParamName,
+    );
+
     const configJson = {
       mode: "aws",
       apiUrl: "/api",
@@ -142,12 +161,9 @@ export class WebStack extends cdk.Stack {
       cognitoClientId: props.userPoolClient.userPoolClientId,
       cognitoDomain: props.userPoolDomain.domainName,
       stripePublishableKey: "",
-      appUrl:
-        hasDomain && config.appDomain
-          ? `https://${config.appDomain}`
-          : `https://${this.distribution.distributionDomainName}`,
+      appUrl,
       brandName: "AidSentry",
-      supportEmail: config.supportEmail ?? "support@example.com",
+      supportEmail,
     };
 
     new s3deploy.BucketDeployment(this, "ConfigDeployment", {

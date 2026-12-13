@@ -62,6 +62,9 @@ export function orgRoutes(): Hono<ApiEnv> {
       name: body.name ?? identity.email.split("@")[0] ?? "Owner",
       orgName: body.orgName,
     });
+    if (created.alreadyProvisioned) {
+      return c.json({ org: created.org, user: created.user, alreadyProvisioned: true }, 200);
+    }
     return c.json({ org: created.org, user: created.user }, 201);
   });
 

@@ -16,16 +16,28 @@ const baseConfig: StageConfig = {
   stage: "dev",
   enableWaf: false,
   stripeMode: "test",
-  supportEmail: "support@example.com",
-  alarmEmail: "ops@example.com",
+  supportEmail: "support@school.test",
+  alarmEmail: "ops@school.test",
+  fromEmail: "noreply@school.test",
 };
 
-function synthNoDomain() {
-  const app = new cdk.App();
-  const env = { account: "000000000000", region: "us-east-1" };
-  const config = { ...baseConfig };
-  const data = new DataStack(app, "Data", { env, config });
-  const auth = new AuthStack(app, "Auth", { env, config, table: data.table });
+function wireAuthApiWeb(
+  app: cdk.App,
+  env: { account: string; region: string },
+  config: StageConfig,
+  data: DataStack,
+  authCertificate?: import("aws-cdk-lib/aws-certificatemanager").ICertificate,
+  webCertificate?: import("aws-cdk-lib/aws-certificatemanager").ICertificate,
+) {
+  const auth = new AuthStack(app, "Auth", {
+    env,
+    config,
+    table: data.table,
+    authCertificate,
+    appUrlParamName: data.appUrlParamName,
+    fromEmailParamName: data.fromEmailParamName,
+    supportEmailParamName: data.supportEmailParamName,
+  });
   const api = new ApiStack(app, "Api", {
     env,
     config,
@@ -34,6 +46,9 @@ function synthNoDomain() {
     documentsBucket: data.documentsBucket,
     userPool: auth.userPool,
     userPoolClient: auth.userPoolClient,
+    appUrlParamName: data.appUrlParamName,
+    fromEmailParamName: data.fromEmailParamName,
+    supportEmailParamName: data.supportEmailParamName,
   });
   const web = new WebStack(app, "Web", {
     env,
@@ -43,7 +58,19 @@ function synthNoDomain() {
     userPool: auth.userPool,
     userPoolClient: auth.userPoolClient,
     userPoolDomain: auth.userPoolDomain,
+    certificate: webCertificate,
+    appUrlParamName: data.appUrlParamName,
+    supportEmailParamName: data.supportEmailParamName,
   });
+  return { auth, api, web };
+}
+
+function synthNoDomain() {
+  const app = new cdk.App();
+  const env = { account: "000000000000", region: "us-east-1" };
+  const config = { ...baseConfig };
+  const data = new DataStack(app, "Data", { env, config });
+  const { auth, api, web } = wireAuthApiWeb(app, env, config, data);
   const ops = new OpsStack(app, "Ops", {
     env,
     config,
@@ -66,31 +93,14 @@ function synthWithDomain() {
   };
   const data = new DataStack(app, "Data", { env, config });
   const domain = new DomainStack(app, "Domain", { env, config });
-  const auth = new AuthStack(app, "Auth", {
+  const { auth, web } = wireAuthApiWeb(
+    app,
     env,
     config,
-    table: data.table,
-    authCertificate: domain.certificate,
-  });
-  const api = new ApiStack(app, "Api", {
-    env,
-    config,
-    table: data.table,
-    evidenceBucket: data.evidenceBucket,
-    documentsBucket: data.documentsBucket,
-    userPool: auth.userPool,
-    userPoolClient: auth.userPoolClient,
-  });
-  const web = new WebStack(app, "Web", {
-    env,
-    config,
-    encryptionKey: data.key,
-    httpApi: api.httpApi,
-    userPool: auth.userPool,
-    userPoolClient: auth.userPoolClient,
-    userPoolDomain: auth.userPoolDomain,
-    certificate: domain.certificate,
-  });
+    data,
+    domain.certificate,
+    domain.certificate,
+  );
   Aspects.of(app).add(new AwsSolutionsChecks({ verbose: true }));
   return { data, domain, auth, web };
 }
@@ -105,11 +115,19 @@ describe("Phase 1 infra — no domain", () => {
     }
   });
 
-  it("requires Cognito MFA and blocks client writes to custom:orgId", () => {
+  it("requires Cognito MFA, ESSENTIALS plan, and PreTokenGenerationConfig V2_0", () => {
     const { auth } = synthNoDomain();
     const template = Template.fromStack(auth);
     template.hasResourceProperties("AWS::Cognito::UserPool", {
       MfaConfiguration: "ON",
+      UserPoolTier: "ESSENTIALS",
+    });
+    template.hasResourceProperties("AWS::Cognito::UserPool", {
+      LambdaConfig: Match.objectLike({
+        PreTokenGenerationConfig: Match.objectLike({
+          LambdaVersion: "V2_0",
+        }),
+      }),
     });
     const clients = template.findResources("AWS::Cognito::UserPoolClient");
     const client = Object.values(clients)[0] as {

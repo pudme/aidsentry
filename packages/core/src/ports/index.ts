@@ -12,6 +12,7 @@ export type {
 } from "./payments.js";
 export type { ScheduleJobInput, Scheduler } from "./scheduler.js";
 export type {
+  DirectoryOrgMembership,
   InviteDirectoryUserInput,
   InviteDirectoryUserResult,
   SetUserOrgClaimsInput,

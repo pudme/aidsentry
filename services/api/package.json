@@ -1,0 +1,27 @@
+{
+  "name": "@aidsentry/api",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/local-server.ts",
+    "start": "tsx src/local-server.ts",
+    "seed": "tsx src/seed.ts",
+    "stripe:simulate": "tsx src/stripe-simulate.ts",
+    "typecheck": "tsc -p tsconfig.json --noEmit",
+    "test": "vitest run"
+  },
+  "dependencies": {
+    "@aidsentry/adapters": "workspace:*",
+    "@aidsentry/core": "workspace:*",
+    "@aidsentry/db": "workspace:*",
+    "@hono/node-server": "^1.19.6",
+    "hono": "^4.10.4",
+    "zod": "^4.1.12"
+  },
+  "devDependencies": {
+    "tsx": "^4.20.6",
+    "typescript": "^5.9.3",
+    "vitest": "^3.2.4"
+  }
+}

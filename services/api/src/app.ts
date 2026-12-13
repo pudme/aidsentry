@@ -1,0 +1,73 @@
+import { Hono } from "hono";
+import { AppError, isAppError } from "@aidsentry/core";
+import type { AppDeps } from "./deps.js";
+import { SECURITY_HEADERS } from "./security-headers.js";
+
+export type ApiEnv = {
+  Variables: {
+    deps: AppDeps;
+  };
+};
+
+export function createApp(deps: AppDeps): Hono<ApiEnv> {
+  const app = new Hono<ApiEnv>();
+
+  app.use("*", async (c, next) => {
+    c.set("deps", deps);
+    for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
+      c.header(key, value);
+    }
+
+    // Block cross-site state-changing requests when Sec-Fetch-Site is present and not same-origin/none.
+    if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS") {
+      const site = c.req.header("sec-fetch-site");
+      if (site !== undefined && site !== "same-origin" && site !== "none") {
+        return c.json({ error: { code: "FORBIDDEN", message: "Cross-site write blocked" } }, 403);
+      }
+    }
+
+    await next();
+  });
+
+  app.get("/api/health", (c) => {
+    return c.json({
+      ok: true,
+      service: "aidsentry-api",
+      mode: deps.mode,
+      dbBackend: deps.dbBackend,
+      time: deps.clock.isoNow(),
+    });
+  });
+
+  app.get("/api/dev/outbox", async (c) => {
+    if (deps.mode !== "local" || !deps.localMailer) {
+      return c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404);
+    }
+    const emails = await deps.localMailer.list();
+    return c.json({ emails });
+  });
+
+  app.post("/api/dev/outbox/sample", async (c) => {
+    if (deps.mode !== "local" || !deps.localMailer) {
+      return c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404);
+    }
+    const result = await deps.localMailer.send({
+      to: "owner@riverside-cosmetology.example",
+      subject: "AidSentry local outbox sample",
+      text: "This is a local-mode sample email written to .local/outbox/.",
+    });
+    return c.json({ ok: true, messageId: result.messageId });
+  });
+
+  app.notFound((c) => c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404));
+
+  app.onError((error, c) => {
+    if (isAppError(error)) {
+      return c.json(error.toClientJSON(), error.status as 400);
+    }
+    console.error("Unhandled error", error instanceof Error ? error.message : "unknown");
+    return c.json(new AppError("INTERNAL", "Something went wrong", 500).toClientJSON(), 500);
+  });
+
+  return app;
+}

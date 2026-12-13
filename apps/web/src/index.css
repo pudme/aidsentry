@@ -1,0 +1,30 @@
+@import "tailwindcss";
+
+:root {
+  --ink: #12263a;
+  --paper: #f3efe6;
+  --accent: #0f6b5c;
+  --accent-soft: #d7efe8;
+  --line: #d6d0c4;
+  --danger: #9b2c2c;
+}
+
+html,
+body,
+#root {
+  min-height: 100%;
+}
+
+body {
+  margin: 0;
+  color: var(--ink);
+  background:
+    radial-gradient(circle at top left, rgba(15, 107, 92, 0.12), transparent 40%),
+    linear-gradient(180deg, #f7f3ea 0%, #ebe4d6 100%);
+  font-family: "Iowan Old Style", "Palatino Linotype", Palatino, "Book Antiqua", Georgia, serif;
+}
+
+code,
+.mono {
+  font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
+}

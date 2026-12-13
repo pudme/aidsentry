@@ -1,0 +1,53 @@
+{
+  "name": "aidsentry",
+  "private": true,
+  "type": "module",
+  "packageManager": "pnpm@10.33.4",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "AIDSENTRY_MODE=local concurrently -k -n api,web -c blue,green \"pnpm --filter @aidsentry/api dev\" \"pnpm --filter @aidsentry/web dev\"",
+    "build": "pnpm -r --if-present run build",
+    "lint": "NODE_OPTIONS=--max-old-space-size=4096 eslint .",
+    "lint:fix": "NODE_OPTIONS=--max-old-space-size=4096 eslint . --fix",
+    "typecheck": "pnpm -r --if-present run typecheck",
+    "test": "vitest run",
+    "test:watch": "vitest",
+    "audit:high": "pnpm audit --audit-level high",
+    "synth": "pnpm --filter @aidsentry/infra synth",
+    "seed": "pnpm --filter @aidsentry/api seed",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "prepare": "husky",
+    "jobs:run": "pnpm --filter @aidsentry/jobs run jobs --",
+    "stripe:simulate": "pnpm --filter @aidsentry/api stripe:simulate --"
+  },
+  "devDependencies": {
+    "@eslint/js": "^9.39.1",
+    "@types/node": "^22.19.1",
+    "concurrently": "^9.2.1",
+    "eslint": "^9.39.1",
+    "eslint-config-prettier": "^10.1.8",
+    "husky": "^9.1.7",
+    "lint-staged": "^16.2.7",
+    "prettier": "^3.6.2",
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.48.0",
+    "vitest": "^5.1.2"
+  },
+  "lint-staged": {
+    "*.{ts,tsx,js,jsx,mjs,cjs}": [
+      "eslint --fix",
+      "prettier --write"
+    ],
+    "*.{json,md,yml,yaml,css,html}": [
+      "prettier --write"
+    ]
+  },
+  "pnpm": {
+    "onlyBuiltDependencies": [
+      "esbuild"
+    ]
+  }
+}

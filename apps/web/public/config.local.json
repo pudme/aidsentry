@@ -1,0 +1,12 @@
+{
+  "mode": "local",
+  "apiUrl": "/api",
+  "authProvider": "local",
+  "cognitoUserPoolId": "",
+  "cognitoClientId": "",
+  "cognitoDomain": "",
+  "stripePublishableKey": "pk_test_fake",
+  "appUrl": "http://127.0.0.1:4318",
+  "brandName": "AidSentry",
+  "supportEmail": "support@example.com"
+}

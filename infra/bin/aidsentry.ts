@@ -35,6 +35,7 @@ const domain = hasDomain
 const auth = new AuthStack(app, `AidSentry-Auth-${config.stage}`, {
   env,
   config,
+  table: data.table,
   authCertificate: domain?.certificate,
 });
 

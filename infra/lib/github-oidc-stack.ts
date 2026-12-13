@@ -9,9 +9,13 @@ export interface GithubOidcStackProps extends cdk.StackProps {
 }
 
 /**
- * Deploy role assumed by GitHub Actions via OIDC, scoped to pudme/aidsentry.
+ * Deploy role assumed by GitHub Actions via OIDC.
+ * Trust is limited to main (and environment:prod for prod). Permissions are only
+ * sts:AssumeRole on the CDK bootstrap roles (cdk-hnb659fds-*).
  */
 export class GithubOidcStack extends cdk.Stack {
+  readonly deployRole: iam.Role;
+
   constructor(scope: Construct, id: string, props: GithubOidcStackProps) {
     super(scope, id, props);
 
@@ -20,56 +24,46 @@ export class GithubOidcStack extends cdk.Stack {
       clientIds: ["sts.amazonaws.com"],
     });
 
-    const role = new iam.Role(this, "GithubDeployRole", {
+    const conditions: Record<string, Record<string, string>> = {
+      StringEquals: {
+        "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
+      },
+    };
+
+    if (props.config.stage === "prod") {
+      conditions.StringLike = {
+        "token.actions.githubusercontent.com:sub": "repo:pudme/aidsentry:environment:prod",
+      };
+    } else {
+      conditions.StringEquals = {
+        ...conditions.StringEquals,
+        "token.actions.githubusercontent.com:sub": "repo:pudme/aidsentry:ref:refs/heads/main",
+      };
+    }
+
+    this.deployRole = new iam.Role(this, "GithubDeployRole", {
       roleName: `aidsentry-${props.config.stage}-github-deploy`,
-      assumedBy: new iam.WebIdentityPrincipal(provider.openIdConnectProviderArn, {
-        StringEquals: {
-          "token.actions.githubusercontent.com:aud": "sts.amazonaws.com",
-        },
-        StringLike: {
-          "token.actions.githubusercontent.com:sub": "repo:pudme/aidsentry:*",
-        },
-      }),
-      description: "GitHub Actions deploy role for pudme/aidsentry only",
+      assumedBy: new iam.WebIdentityPrincipal(provider.openIdConnectProviderArn, conditions),
+      description: "GitHub Actions deploy role for pudme/aidsentry (CDK bootstrap assume only)",
     });
 
-    role.addToPolicy(
+    this.deployRole.addToPolicy(
       new iam.PolicyStatement({
-        actions: [
-          "cloudformation:*",
-          "ssm:GetParameter",
-          "ssm:GetParameters",
-          "s3:*",
-          "lambda:*",
-          "apigateway:*",
-          "cloudfront:*",
-          "cognito-idp:*",
-          "dynamodb:*",
-          "kms:Decrypt",
-          "kms:Encrypt",
-          "kms:GenerateDataKey*",
-          "kms:DescribeKey",
-          "iam:PassRole",
-          "logs:*",
-          "sns:*",
-          "budgets:*",
-          "ses:*",
-          "acm:*",
-          "route53:*",
-        ],
-        resources: ["*"],
+        sid: "AssumeCdkBootstrapRoles",
+        actions: ["sts:AssumeRole"],
+        resources: [`arn:aws:iam::${this.account}:role/cdk-hnb659fds-*`],
       }),
     );
 
-    new cdk.CfnOutput(this, "DeployRoleArn", { value: role.roleArn });
+    new cdk.CfnOutput(this, "DeployRoleArn", { value: this.deployRole.roleArn });
 
     NagSuppressions.addResourceSuppressions(
-      role,
+      this.deployRole,
       [
         {
           id: "AwsSolutions-IAM5",
           reason:
-            "Deploy role intentionally broad for CDK deploy of this app only; trust policy is locked to repo:pudme/aidsentry:*. Narrow after first deploy.",
+            "sts:AssumeRole is intentionally limited to the CDK bootstrap role family cdk-hnb659fds-* for this account only.",
         },
       ],
       true,

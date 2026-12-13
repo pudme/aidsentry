@@ -34,3 +34,12 @@ export const AuthClaimsSchema = z.object({
   email: z.string().email(),
 });
 export type AuthClaims = z.infer<typeof AuthClaimsSchema>;
+
+/** Identity after JWT verification; orgId/role may be absent before bootstrap. */
+export const VerifiedIdentitySchema = z.object({
+  userId: z.string().min(1),
+  email: z.string().email(),
+  orgId: z.string().min(1).optional(),
+  role: RoleSchema.optional(),
+});
+export type VerifiedIdentity = z.infer<typeof VerifiedIdentitySchema>;

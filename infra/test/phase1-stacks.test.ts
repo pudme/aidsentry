@@ -1,7 +1,7 @@
-import * as cdk from "aws-cdk-lib";
-import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
 import { Aspects } from "aws-cdk-lib";
+import { Annotations, Match, Template } from "aws-cdk-lib/assertions";
 import { AwsSolutionsChecks } from "cdk-nag";
+import * as cdk from "aws-cdk-lib";
 import { describe, expect, it } from "vitest";
 import type { StageConfig } from "../config/types.js";
 import { ApiStack } from "../lib/api-stack.js";
@@ -25,7 +25,7 @@ function synthNoDomain() {
   const env = { account: "000000000000", region: "us-east-1" };
   const config = { ...baseConfig };
   const data = new DataStack(app, "Data", { env, config });
-  const auth = new AuthStack(app, "Auth", { env, config });
+  const auth = new AuthStack(app, "Auth", { env, config, table: data.table });
   const api = new ApiStack(app, "Api", {
     env,
     config,
@@ -69,6 +69,7 @@ function synthWithDomain() {
   const auth = new AuthStack(app, "Auth", {
     env,
     config,
+    table: data.table,
     authCertificate: domain.certificate,
   });
   const api = new ApiStack(app, "Api", {
@@ -140,6 +141,78 @@ describe("Phase 1 infra — no domain", () => {
         });
       }
     }
+  });
+
+  it("API Lambda uses bundled asset code, not ZipFile inline stub", () => {
+    const { api, auth } = synthNoDomain();
+    const apiTemplate = Template.fromStack(api);
+    const authTemplate = Template.fromStack(auth);
+    const apiFns = apiTemplate.findResources("AWS::Lambda::Function");
+    const apiHandler = Object.values(apiFns).find((resource) => {
+      const props = (resource as { Properties: { Handler?: string; Code?: { ZipFile?: string } } })
+        .Properties;
+      return props.Handler?.includes("handler");
+    }) as { Properties: { Code?: { ZipFile?: string; S3Key?: string } } };
+    expect(apiHandler.Properties.Code?.ZipFile).toBeUndefined();
+    expect(apiHandler.Properties.Code?.S3Key ?? apiHandler.Properties.Code).toBeTruthy();
+
+    const authFns = authTemplate.findResources("AWS::Lambda::Function");
+    for (const resource of Object.values(authFns)) {
+      const props = (resource as { Properties: { Code?: { ZipFile?: string } } }).Properties;
+      expect(props.Code?.ZipFile).toBeUndefined();
+    }
+  });
+
+  it("GitHub OIDC trust is main-only and policy is CDK bootstrap AssumeRole", () => {
+    const { oidc } = synthNoDomain();
+    const template = Template.fromStack(oidc);
+    template.hasResourceProperties("AWS::IAM::Role", {
+      AssumeRolePolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Condition: Match.objectLike({
+              StringEquals: Match.objectLike({
+                "token.actions.githubusercontent.com:sub":
+                  "repo:pudme/aidsentry:ref:refs/heads/main",
+              }),
+            }),
+          }),
+        ]),
+      },
+    });
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Action: "sts:AssumeRole",
+            Resource: Match.stringLikeRegexp("cdk-hnb659fds-\\*"),
+          }),
+        ]),
+      },
+    });
+  });
+
+  it("prod OIDC trust uses environment:prod", () => {
+    const app = new cdk.App();
+    const env = { account: "000000000000", region: "us-east-1" };
+    const oidc = new GithubOidcStack(app, "OidcProd", {
+      env,
+      config: { ...baseConfig, stage: "prod" },
+    });
+    const template = Template.fromStack(oidc);
+    template.hasResourceProperties("AWS::IAM::Role", {
+      AssumeRolePolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Condition: Match.objectLike({
+              StringLike: Match.objectLike({
+                "token.actions.githubusercontent.com:sub": "repo:pudme/aidsentry:environment:prod",
+              }),
+            }),
+          }),
+        ]),
+      },
+    });
   });
 
   it("has no unsuppressed cdk-nag AwsSolutions errors", () => {

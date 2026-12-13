@@ -6,6 +6,7 @@ import {
   LocalMailer,
   LocalPayments,
   LocalScheduler,
+  LocalUserDirectory,
   SystemClock,
 } from "@aidsentry/adapters/local";
 import { LocalAuthService, OrgService } from "@aidsentry/core";
@@ -16,7 +17,8 @@ function testDeps(mode: "local" | "aws" = "local"): AppDeps {
   const db = new InMemoryDb();
   const clock = new SystemClock();
   const localMailer = new LocalMailer("/tmp/aidsentry-test-outbox", "noreply@example.com");
-  const orgService = new OrgService(db, localMailer, clock, "http://127.0.0.1:4318");
+  const userDirectory = new LocalUserDirectory(db);
+  const orgService = new OrgService(db, localMailer, clock, "http://127.0.0.1:4318", userDirectory);
   const localAuthService = new LocalAuthService(db, clock, "test-secret", orgService);
   const localAuth = new LocalAuthVerifier("test-secret");
   return {
@@ -103,6 +105,21 @@ describe("auth and tenant isolation", () => {
     const app = createApp(testDeps());
     const res = await app.request("/api/me");
     expect(res.status).toBe(401);
+  });
+
+  it("returns 403 for tokens without orgId", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    deps.auth = {
+      verifyAccessToken: async () => ({
+        userId: "user_no_org",
+        email: "noorg@school.example",
+      }),
+    };
+    const res = await app.request("/api/me", {
+      headers: { authorization: "Bearer any-token" },
+    });
+    expect(res.status).toBe(403);
   });
 
   it("org A gets 404 on org B resources", async () => {

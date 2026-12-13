@@ -2,9 +2,9 @@ import { createHmac, timingSafeEqual } from "node:crypto";
 import {
   AppError,
   AuthClaimsSchema,
-  type AuthClaims,
   type AuthVerifier,
   type Role,
+  type VerifiedIdentity,
 } from "@aidsentry/core";
 
 export interface LocalTokenPayload {
@@ -45,7 +45,7 @@ export class LocalAuthVerifier implements AuthVerifier {
     return `${header}.${payload}.${sig}`;
   }
 
-  async verifyAccessToken(token: string): Promise<AuthClaims> {
+  async verifyAccessToken(token: string): Promise<VerifiedIdentity> {
     const parts = token.split(".");
     if (parts.length !== 3) {
       throw new AppError("UNAUTHORIZED", "Invalid token", 401);

@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import type { Clock, Db, Mailer } from "./ports/index.js";
+import type { Clock, Db, Mailer, UserDirectory } from "./ports/index.js";
 import { AppError } from "./errors.js";
 import { assertPermission } from "./authz.js";
 import {
@@ -46,6 +46,7 @@ export class OrgService {
     private readonly mailer: Mailer,
     private readonly clock: Clock,
     private readonly appUrl: string,
+    private readonly userDirectory?: UserDirectory,
   ) {}
 
   async createOrgWithOwner(input: CreateOrgWithOwnerInput): Promise<{ org: Org; user: User }> {
@@ -189,6 +190,15 @@ export class OrgService {
       },
     });
 
+    if (this.userDirectory) {
+      await this.userDirectory.inviteUser({
+        email,
+        name: input.name,
+        role,
+        orgId: claims.orgId,
+      });
+    }
+
     await this.mailer.send({
       to: email,
       subject: "You're invited to AidSentry",
@@ -203,6 +213,41 @@ export class OrgService {
     });
 
     return { inviteId };
+  }
+
+  async bootstrapOrgForUser(input: {
+    userId: string;
+    email: string;
+    name: string;
+    orgName: string;
+  }): Promise<{ org: Org; user: User }> {
+    const existing = await this.db.queryGsi1({
+      pk: `EMAIL#${input.email.toLowerCase()}`,
+      limit: 1,
+    });
+    if (existing.items.some((item) => item.entityType === "User")) {
+      throw new AppError("CONFLICT", "User already belongs to an organization", 409);
+    }
+
+    const created = await this.createOrgWithOwner({
+      orgName: input.orgName,
+      owner: {
+        userId: input.userId,
+        email: input.email,
+        name: input.name,
+      },
+    });
+
+    if (this.userDirectory) {
+      await this.userDirectory.setUserOrgClaims({
+        userId: input.userId,
+        orgId: created.org.orgId,
+        role: "owner",
+      });
+      await this.userDirectory.addUserToGroup({ userId: input.userId, group: "owner" });
+    }
+
+    return created;
   }
 
   async updateUserRole(claims: AuthClaims, userId: string, role: Role): Promise<User> {

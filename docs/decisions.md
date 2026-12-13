@@ -1,12 +1,10 @@
 # Decisions
 
-## 2026-03-22 — Phase 1 Lambda handlers as inline Code for synth
+## 2026-03-22 — Phase 1 Lambdas use NodejsFunction + local esbuild
 
-**Decision:** Cognito pre-token and API placeholder Lambdas use `lambda.Code.fromInline` instead of `NodejsFunction` esbuild bundling during synth/CI.
+**Decision:** API, pre-token, and post-confirmation Lambdas use `aws-lambda-nodejs` NodejsFunction (Node 22, arm64, minify + sourcemap) with `forceDockerBundling: false`. `esbuild` is an infra and root devDependency so CI synths without Docker.
 
-**Why:** Root `pnpm test` invokes CDK assertions without `esbuild` on PATH via `pnpm exec`, which failed asset bundling. Inline code keeps synth offline and credential-free.
-
-**Trade-off:** Real Hono packaging still lands at deploy time via services/api entry.
+**Why:** PR #2 requires real bundled handlers (`services/api/src/lambda.ts`, `infra/lambdas/pre-token-generation.ts`) instead of `Code.fromInline` stubs.
 
 ## 2026-03-22 — Web bucket lives in WebStack
 

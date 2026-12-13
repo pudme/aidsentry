@@ -1,5 +1,5 @@
 import { Hono } from "hono";
-import { AppError, isAppError, type AuthClaims } from "@aidsentry/core";
+import { AppError, isAppError, type AuthClaims, type VerifiedIdentity } from "@aidsentry/core";
 import { ZodError } from "zod";
 import type { AppDeps } from "./deps.js";
 import { SECURITY_HEADERS } from "./security-headers.js";
@@ -9,6 +9,7 @@ import { orgRoutes } from "./routes/org.js";
 export type ApiEnv = {
   Variables: {
     deps: AppDeps;
+    identity?: VerifiedIdentity;
     claims?: AuthClaims;
   };
 };

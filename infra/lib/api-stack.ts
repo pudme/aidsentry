@@ -1,3 +1,5 @@
+import * as path from "node:path";
+import { fileURLToPath } from "node:url";
 import * as cdk from "aws-cdk-lib";
 import * as apigwv2 from "aws-cdk-lib/aws-apigatewayv2";
 import * as apigwIntegrations from "aws-cdk-lib/aws-apigatewayv2-integrations";
@@ -5,10 +7,13 @@ import * as apigwAuthorizers from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
 import * as lambda from "aws-cdk-lib/aws-lambda";
+import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
 import * as s3 from "aws-cdk-lib/aws-s3";
 import { NagSuppressions } from "cdk-nag";
 import type { Construct } from "constructs";
 import type { StageConfig } from "../config/types.js";
+
+const here = path.dirname(fileURLToPath(import.meta.url));
 
 export interface ApiStackProps extends cdk.StackProps {
   config: StageConfig;
@@ -21,44 +26,51 @@ export interface ApiStackProps extends cdk.StackProps {
 
 export class ApiStack extends cdk.Stack {
   readonly httpApi: apigwv2.HttpApi;
-  readonly apiFunction: lambda.Function;
+  readonly apiFunction: NodejsFunction;
 
   constructor(scope: Construct, id: string, props: ApiStackProps) {
     super(scope, id, props);
     const { config } = props;
 
-    this.apiFunction = new lambda.Function(this, "ApiHandler", {
+    const repoRoot = path.join(here, "../..");
+    this.apiFunction = new NodejsFunction(this, "ApiHandler", {
       runtime: lambda.Runtime.NODEJS_22_X,
       architecture: lambda.Architecture.ARM_64,
-      handler: "index.handler",
+      entry: path.join(repoRoot, "services/api/src/lambda.ts"),
+      handler: "handler",
       memorySize: 256,
       timeout: cdk.Duration.seconds(15),
+      projectRoot: repoRoot,
+      depsLockFilePath: path.join(repoRoot, "pnpm-lock.yaml"),
       environment: {
         AIDSENTRY_MODE: "aws",
         TABLE_NAME: props.table.tableName,
         EVIDENCE_BUCKET: props.evidenceBucket.bucketName,
         DOCUMENTS_BUCKET: props.documentsBucket.bucketName,
+        USER_POOL_ID: props.userPool.userPoolId,
+        USER_POOL_CLIENT_ID: props.userPoolClient.userPoolClientId,
         STAGE: config.stage,
-        FROM_EMAIL_PARAM: `/aidsentry/${config.stage}/fromEmail`,
-        SUPPORT_EMAIL_PARAM: `/aidsentry/${config.stage}/supportEmail`,
+        FROM_EMAIL: config.fromEmail ?? "noreply@example.com",
+        SUPPORT_EMAIL: config.supportEmail ?? "support@example.com",
+        APP_URL: config.appDomain ? `https://${config.appDomain}` : "https://example.com",
       },
-      code: lambda.Code.fromInline(`
-exports.handler = async () => ({
-  statusCode: 501,
-  headers: { "content-type": "application/json" },
-  body: JSON.stringify({
-    error: {
-      code: "NOT_IMPLEMENTED",
-      message: "API handler packaging lands with deploy; local mode uses services/api",
-    },
-  }),
-});
-`),
+      bundling: {
+        minify: true,
+        sourceMap: true,
+        target: "node22",
+        forceDockerBundling: false,
+      },
     });
 
     props.table.grantReadWriteData(this.apiFunction);
     props.evidenceBucket.grantReadWrite(this.apiFunction);
     props.documentsBucket.grantReadWrite(this.apiFunction);
+    props.userPool.grant(
+      this.apiFunction,
+      "cognito-idp:AdminCreateUser",
+      "cognito-idp:AdminAddUserToGroup",
+      "cognito-idp:AdminUpdateUserAttributes",
+    );
 
     const issuer = `https://cognito-idp.${this.region}.amazonaws.com/${props.userPool.userPoolId}`;
     const authorizer = new apigwAuthorizers.HttpJwtAuthorizer("CognitoAuthorizer", issuer, {
@@ -92,6 +104,12 @@ exports.handler = async () => ({
       integration,
     });
     this.httpApi.addRoutes({
+      path: "/api/org/bootstrap",
+      methods: [apigwv2.HttpMethod.POST],
+      integration,
+      authorizer,
+    });
+    this.httpApi.addRoutes({
       path: "/api/stripe/webhook",
       methods: [apigwv2.HttpMethod.POST],
       integration,
@@ -103,7 +121,7 @@ exports.handler = async () => ({
         {
           id: "AwsSolutions-IAM4",
           reason:
-            "API Lambda uses AWS managed basic execution role plus least-privilege grants on table/buckets.",
+            "API Lambda uses AWS managed basic execution role plus least-privilege grants on table/buckets/Cognito.",
           appliesTo: [
             "Policy::arn:<AWS::Partition>:iam::aws:policy/service-role/AWSLambdaBasicExecutionRole",
           ],

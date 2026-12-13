@@ -6,6 +6,7 @@ import {
   LocalMailer,
   LocalPayments,
   LocalScheduler,
+  LocalUserDirectory,
   SystemClock,
   tryConnectLocalDynamoDb,
 } from "@aidsentry/adapters/local";
@@ -24,7 +25,7 @@ import {
 export interface AppDeps {
   mode: "local" | "aws";
   db: Db;
-  dbBackend: "memory" | "dynamodb-local";
+  dbBackend: "memory" | "dynamodb-local" | "dynamodb";
   files: FileStore;
   mailer: LocalMailer | Mailer;
   auth: AuthVerifier;
@@ -65,7 +66,8 @@ export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
   const db = dynamo ?? new InMemoryDb();
   const clock = new SystemClock();
   const localMailer = new LocalMailer(outboxDir, fromEmail);
-  const orgService = new OrgService(db, localMailer, clock, appUrl);
+  const userDirectory = new LocalUserDirectory(db);
+  const orgService = new OrgService(db, localMailer, clock, appUrl, userDirectory);
   const localAuthService = new LocalAuthService(db, clock, jwtSecret, orgService);
   const localAuth = new LocalAuthVerifier(jwtSecret);
 

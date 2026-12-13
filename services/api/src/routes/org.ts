@@ -1,8 +1,8 @@
 import { Hono } from "hono";
 import { z } from "zod";
-import { AppError, RoleSchema, type AuthClaims } from "@aidsentry/core";
+import { RoleSchema } from "@aidsentry/core";
 import type { ApiEnv } from "../app.js";
-import { requireAuth } from "../middleware.js";
+import { claimsOf, identityOf, requireAuth, requireOrg } from "../middleware.js";
 
 const PatchOrgSchema = z
   .object({
@@ -29,23 +29,43 @@ const RoleChangeSchema = z
   })
   .strict();
 
-function claimsOf(c: { get: (key: "claims") => AuthClaims | undefined }): AuthClaims {
-  const claims = c.get("claims");
-  if (!claims) {
-    throw new AppError("UNAUTHORIZED", "Authentication required", 401);
-  }
-  return claims;
-}
+const BootstrapSchema = z
+  .object({
+    orgName: z.string().min(1).max(200),
+    name: z.string().min(1).max(200).optional(),
+  })
+  .strict();
 
 export function orgRoutes(): Hono<ApiEnv> {
   const app = new Hono<ApiEnv>();
 
-  app.use("/api/me", requireAuth);
-  app.use("/api/org", requireAuth);
-  app.use("/api/org/*", requireAuth);
-  app.use("/api/orgs/*", requireAuth);
+  // Authenticated users without orgId may bootstrap; requireOrg must NOT run here.
+  app.post("/api/org/bootstrap", requireAuth, async (c) => {
+    const deps = c.get("deps");
+    const identity = identityOf(c);
+    if (identity.orgId) {
+      const org = await deps.orgService.getOrg(
+        {
+          userId: identity.userId,
+          email: identity.email,
+          orgId: identity.orgId,
+          role: identity.role ?? "owner",
+        },
+        identity.orgId,
+      );
+      return c.json({ org, alreadyProvisioned: true });
+    }
+    const body = BootstrapSchema.parse(await c.req.json());
+    const created = await deps.orgService.bootstrapOrgForUser({
+      userId: identity.userId,
+      email: identity.email,
+      name: body.name ?? identity.email.split("@")[0] ?? "Owner",
+      orgName: body.orgName,
+    });
+    return c.json({ org: created.org, user: created.user }, 201);
+  });
 
-  app.get("/api/me", async (c) => {
+  app.get("/api/me", requireAuth, requireOrg, async (c) => {
     const deps = c.get("deps");
     const claims = claimsOf(c);
     const user = await deps.orgService.getUser(claims, claims.userId);
@@ -53,14 +73,14 @@ export function orgRoutes(): Hono<ApiEnv> {
     return c.json({ user, org, claims });
   });
 
-  app.get("/api/org", async (c) => {
+  app.get("/api/org", requireAuth, requireOrg, async (c) => {
     const deps = c.get("deps");
     const claims = claimsOf(c);
     const org = await deps.orgService.getOrg(claims, claims.orgId);
     return c.json({ org });
   });
 
-  app.patch("/api/org", async (c) => {
+  app.patch("/api/org", requireAuth, requireOrg, async (c) => {
     const deps = c.get("deps");
     const claims = claimsOf(c);
     const patch = PatchOrgSchema.parse(await c.req.json());
@@ -68,14 +88,14 @@ export function orgRoutes(): Hono<ApiEnv> {
     return c.json({ org });
   });
 
-  app.get("/api/org/users", async (c) => {
+  app.get("/api/org/users", requireAuth, requireOrg, async (c) => {
     const deps = c.get("deps");
     const claims = claimsOf(c);
     const users = await deps.orgService.listUsers(claims);
     return c.json({ users });
   });
 
-  app.post("/api/org/users", async (c) => {
+  app.post("/api/org/users", requireAuth, requireOrg, async (c) => {
     const deps = c.get("deps");
     const claims = claimsOf(c);
     const body = InviteSchema.parse(await c.req.json());
@@ -84,7 +104,7 @@ export function orgRoutes(): Hono<ApiEnv> {
     return c.json(result, 201);
   });
 
-  app.patch("/api/org/users/:userId", async (c) => {
+  app.patch("/api/org/users/:userId", requireAuth, requireOrg, async (c) => {
     const deps = c.get("deps");
     const claims = claimsOf(c);
     const body = RoleChangeSchema.parse(await c.req.json());
@@ -92,14 +112,14 @@ export function orgRoutes(): Hono<ApiEnv> {
     return c.json({ user });
   });
 
-  app.delete("/api/org/users/:userId", async (c) => {
+  app.delete("/api/org/users/:userId", requireAuth, requireOrg, async (c) => {
     const deps = c.get("deps");
     const claims = claimsOf(c);
     await deps.orgService.removeUser(claims, c.req.param("userId"));
     return c.json({ ok: true });
   });
 
-  app.get("/api/orgs/:orgId", async (c) => {
+  app.get("/api/orgs/:orgId", requireAuth, requireOrg, async (c) => {
     const deps = c.get("deps");
     const claims = claimsOf(c);
     const org = await deps.orgService.getOrg(claims, c.req.param("orgId"));

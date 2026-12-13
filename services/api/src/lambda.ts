@@ -1,12 +1,9 @@
 import { handle } from "hono/aws-lambda";
 import { AppError } from "@aidsentry/core";
 import { createApp } from "./app.js";
+import { awsRequestContext, createAwsDeps } from "./aws-deps.js";
 import type { AppDeps } from "./deps.js";
 
-/**
- * AWS Lambda entry. Wired with real AWS adapters at deploy time.
- * Local mode must never be enabled in the aws build.
- */
 function assertAwsMode(): void {
   if (process.env.AIDSENTRY_MODE === "local") {
     throw new AppError(
@@ -26,8 +23,33 @@ export function createLambdaHandler(deps: AppDeps) {
   return handle(app);
 }
 
-// Placeholder export for Phase 0 packaging; real deps injection lands in a later phase.
-export const handler = async (): Promise<never> => {
+let cachedHandler: ReturnType<typeof createLambdaHandler> | undefined;
+
+function getHandler() {
+  if (!cachedHandler) {
+    cachedHandler = createLambdaHandler(createAwsDeps());
+  }
+  return cachedHandler;
+}
+
+interface HttpApiJwtEvent {
+  requestContext?: {
+    authorizer?: {
+      jwt?: {
+        claims?: Record<string, string>;
+      };
+    };
+  };
+}
+
+function authorizerClaimsFromEvent(event: HttpApiJwtEvent): Record<string, string> | undefined {
+  return event.requestContext?.authorizer?.jwt?.claims;
+}
+
+export const handler = async (event: HttpApiJwtEvent, context: unknown) => {
   assertAwsMode();
-  throw new AppError("NOT_IMPLEMENTED", "AWS deps wiring lands in a later phase", 501);
+  return awsRequestContext.run({ authorizerClaims: authorizerClaimsFromEvent(event) }, () =>
+    // hono/aws-lambda accepts API Gateway HTTP API events; cast at the boundary.
+    getHandler()(event as never, context as never),
+  );
 };

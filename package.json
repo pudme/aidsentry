@@ -14,6 +14,7 @@
     "typecheck": "pnpm -r --if-present run typecheck",
     "test": "vitest run",
     "test:watch": "vitest",
+    "audit:high": "pnpm audit --audit-level high",
     "synth": "pnpm --filter @aidsentry/infra synth",
     "seed": "pnpm --filter @aidsentry/api seed",
     "format": "prettier --write .",
@@ -33,7 +34,7 @@
     "prettier": "^3.6.2",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.48.0",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   },
   "lint-staged": {
     "*.{ts,tsx,js,jsx,mjs,cjs}": [

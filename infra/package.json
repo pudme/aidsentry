@@ -4,7 +4,7 @@
   "private": true,
   "type": "module",
   "scripts": {
-    "synth": "cdk synth --quiet",
+    "synth": "cdk synth --quiet --no-notices",
     "typecheck": "tsc -p tsconfig.json --noEmit",
     "test": "vitest run"
   },
@@ -15,7 +15,8 @@
   },
   "devDependencies": {
     "aws-cdk": "^2.1100.1",
+    "tsx": "^4.20.6",
     "typescript": "^5.9.3",
-    "vitest": "^3.2.4"
+    "vitest": "^5.1.2"
   }
 }

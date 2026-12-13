@@ -1,5 +1,5 @@
 {
-  "app": "npx tsx bin/aidsentry.ts",
+  "app": "tsx bin/aidsentry.ts",
   "context": {
     "@aws-cdk/aws-s3:serverAccessLogsUseBucketPolicy": true,
     "@aws-cdk/aws-apigateway:disableCloudWatchRole": false

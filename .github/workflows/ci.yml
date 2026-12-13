@@ -38,6 +38,9 @@ jobs:
       - name: Install
         run: pnpm i --frozen-lockfile
 
+      - name: Audit
+        run: pnpm audit --audit-level high
+
       - name: Lint
         run: pnpm lint
 
@@ -55,3 +58,4 @@ jobs:
         env:
           CDK_DEFAULT_ACCOUNT: "000000000000"
           CDK_DEFAULT_REGION: us-east-1
+          CDK_DISABLE_CLI_TELEMETRY: "true"

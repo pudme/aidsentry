@@ -8,6 +8,20 @@ interface HealthResponse {
   time: string;
 }
 
+interface DemoUser {
+  userId: string;
+  email: string;
+  orgId: string;
+  role: string;
+  name: string;
+}
+
+interface DemoResponse {
+  dbBackend: string;
+  orgs: Array<{ orgId: string; name: string }>;
+  users: DemoUser[];
+}
+
 async function fetchHealth(): Promise<HealthResponse> {
   const response = await fetch("/api/health");
   if (!response.ok) {
@@ -16,10 +30,24 @@ async function fetchHealth(): Promise<HealthResponse> {
   return (await response.json()) as HealthResponse;
 }
 
+async function fetchDemo(): Promise<DemoResponse> {
+  const response = await fetch("/api/dev/demo");
+  if (!response.ok) {
+    throw new Error(`Demo data failed (${String(response.status)})`);
+  }
+  return (await response.json()) as DemoResponse;
+}
+
 export function HomePage() {
   const health = useQuery({
     queryKey: ["health"],
     queryFn: fetchHealth,
+    retry: 1,
+  });
+
+  const demo = useQuery({
+    queryKey: ["demo"],
+    queryFn: fetchDemo,
     retry: 1,
   });
 
@@ -67,6 +95,33 @@ export function HomePage() {
               <dd className="mono">{health.data.time}</dd>
             </div>
           </dl>
+        )}
+      </div>
+
+      <div className="rounded-2xl border border-[var(--line)] bg-[rgba(255,255,255,0.55)] p-6 shadow-sm">
+        <h2 className="mb-3 text-lg font-semibold">Seeded demo users</h2>
+        {demo.isLoading && <p className="mono text-sm">Loading demo users…</p>}
+        {demo.isError && (
+          <p className="text-[var(--danger)]" role="alert">
+            Demo users are not available yet.
+          </p>
+        )}
+        {demo.data && (
+          <div className="space-y-4">
+            <p className="text-sm opacity-70">
+              Backend <code className="mono">{demo.data.dbBackend}</code> · {demo.data.orgs.length}{" "}
+              orgs · {demo.data.users.length} users
+            </p>
+            <ul className="space-y-2 text-sm">
+              {demo.data.users.map((user) => (
+                <li key={user.userId} className="flex flex-wrap gap-x-3 gap-y-1">
+                  <span className="mono">{user.email}</span>
+                  <span className="opacity-60">{user.role}</span>
+                  <span className="opacity-60">{user.orgId}</span>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
       </div>
 

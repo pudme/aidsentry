@@ -39,6 +39,37 @@ export function createApp(deps: AppDeps): Hono<ApiEnv> {
     });
   });
 
+  app.get("/api/dev/demo", async (c) => {
+    if (deps.mode !== "local") {
+      return c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404);
+    }
+
+    const orgIds = ["org_riverside", "org_prairie"];
+    const orgs = [];
+    const users = [];
+    for (const orgId of orgIds) {
+      const meta = await deps.db.get(`ORG#${orgId}`, "META");
+      if (meta) {
+        orgs.push({
+          orgId,
+          name: String(meta.name ?? orgId),
+        });
+      }
+      const members = await deps.db.query({ pk: `ORG#${orgId}`, skBeginsWith: "USER#" });
+      for (const item of members.items) {
+        users.push({
+          userId: String(item.userId ?? ""),
+          email: String(item.email ?? ""),
+          orgId: String(item.orgId ?? orgId),
+          role: String(item.role ?? ""),
+          name: String(item.name ?? ""),
+        });
+      }
+    }
+
+    return c.json({ dbBackend: deps.dbBackend, orgs, users });
+  });
+
   app.get("/api/dev/outbox", async (c) => {
     if (deps.mode !== "local" || !deps.localMailer) {
       return c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404);

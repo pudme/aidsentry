@@ -54,4 +54,15 @@ describe("API health", () => {
     });
     expect(res.status).toBe(403);
   });
+
+  it("lists seeded demo users after seedDemoData", async () => {
+    const deps = testDeps();
+    const { seedDemoData } = await import("./seed.js");
+    await seedDemoData(deps);
+    const app = createApp(deps);
+    const res = await app.request("/api/dev/demo");
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { users: unknown[] };
+    expect(body.users).toHaveLength(8);
+  });
 });

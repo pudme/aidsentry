@@ -6,6 +6,7 @@ import * as apigwIntegrations from "aws-cdk-lib/aws-apigatewayv2-integrations";
 import * as apigwAuthorizers from "aws-cdk-lib/aws-apigatewayv2-authorizers";
 import * as cognito from "aws-cdk-lib/aws-cognito";
 import * as dynamodb from "aws-cdk-lib/aws-dynamodb";
+import * as iam from "aws-cdk-lib/aws-iam";
 import * as lambda from "aws-cdk-lib/aws-lambda";
 import { NodejsFunction } from "aws-cdk-lib/aws-lambda-nodejs";
 import * as s3 from "aws-cdk-lib/aws-s3";
@@ -84,7 +85,6 @@ export class ApiStack extends cdk.Stack {
       props.appUrlParamName,
       props.fromEmailParamName,
       props.supportEmailParamName,
-      props.unsubscribeSigningSecretParamName,
     ]) {
       const param = ssm.StringParameter.fromStringParameterName(
         this,
@@ -93,6 +93,37 @@ export class ApiStack extends cdk.Stack {
       );
       param.grantRead(this.apiFunction);
     }
+
+    // SecureString created by the operator (never by CDK). Exact-ARN GetParameter only, plus
+    // Decrypt on the AWS-managed aws/ssm key and only when SSM calls KMS for this parameter.
+    const signingSecretArn = cdk.Stack.of(this).formatArn({
+      service: "ssm",
+      resource: "parameter",
+      resourceName: props.unsubscribeSigningSecretParamName.replace(/^\//, ""),
+    });
+    this.apiFunction.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "ReadUnsubscribeSigningSecret",
+        actions: ["ssm:GetParameter"],
+        resources: [signingSecretArn],
+      }),
+    );
+    this.apiFunction.addToRolePolicy(
+      new iam.PolicyStatement({
+        sid: "DecryptUnsubscribeSigningSecret",
+        actions: ["kms:Decrypt"],
+        resources: [
+          cdk.Stack.of(this).formatArn({ service: "kms", resource: "key", resourceName: "*" }),
+        ],
+        conditions: {
+          StringEquals: {
+            "kms:ViaService": `ssm.${cdk.Stack.of(this).region}.amazonaws.com`,
+            "kms:EncryptionContext:PARAMETER_ARN": signingSecretArn,
+          },
+          "ForAnyValue:StringEquals": { "kms:ResourceAliases": "alias/aws/ssm" },
+        },
+      }),
+    );
 
     const issuer = `https://cognito-idp.${this.region}.amazonaws.com/${props.userPool.userPoolId}`;
     const authorizer = new apigwAuthorizers.HttpJwtAuthorizer("CognitoAuthorizer", issuer, {
@@ -156,7 +187,7 @@ export class ApiStack extends cdk.Stack {
         {
           id: "AwsSolutions-IAM5",
           reason:
-            "DynamoDB/S3 SDK grants include index and object wildcards required by grantReadWriteData/grantReadWrite; scoped to this table and buckets only.",
+            "DynamoDB/S3 SDK grants include index and object wildcards required by grantReadWriteData/grantReadWrite; scoped to this table and buckets only. kms:Decrypt uses key/* because the aws/ssm key ID is account-specific; it is pinned by kms:ResourceAliases=alias/aws/ssm, kms:ViaService=ssm and the signing-secret PARAMETER_ARN encryption context.",
         },
         {
           id: "AwsSolutions-L1",

@@ -44,11 +44,9 @@ export class DataStack extends cdk.Stack {
       stringValue: config.supportEmail ?? "unset",
       description: "Support inbox shown in product copy",
     });
-    new ssm.StringParameter(this, "UnsubscribeSigningSecretParam", {
-      parameterName: this.unsubscribeSigningSecretParamName,
-      stringValue: process.env.UNSUBSCRIBE_SIGNING_SECRET ?? "unset",
-      description: "HMAC secret for public unsubscribe links",
-    });
+    // The unsubscribe signing secret is deliberately NOT created here: CloudFormation cannot
+    // create SecureString parameters, and a String parameter would put the secret in the
+    // template. Operators create it out of band (docs/first-deploy-checklist.md).
 
     this.key = new kms.Key(this, "DataKey", {
       enableKeyRotation: true,
@@ -66,6 +64,8 @@ export class DataStack extends cdk.Stack {
       pointInTimeRecoverySpecification: { pointInTimeRecoveryEnabled: true },
       deletionProtection: isProd,
       removalPolicy: removal,
+      // Only rate-limit counters set `ttl`.
+      timeToLiveAttribute: "ttl",
     });
     this.table.addGlobalSecondaryIndex({
       indexName: "GSI1",

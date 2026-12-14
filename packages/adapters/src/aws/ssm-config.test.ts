@@ -45,7 +45,12 @@ describe("loadColdStartConfig", () => {
       unsubscribeSigningSecret: "test-signing-secret",
     });
     expect(second).toBe(first);
-    expect(ssmMock.commandCalls(GetParameterCommand)).toHaveLength(4);
+    const calls = ssmMock.commandCalls(GetParameterCommand);
+    expect(calls).toHaveLength(4);
+    const secretCall = calls.find((call) =>
+      String(call.args[0].input.Name).endsWith("/unsubscribeSigningSecret"),
+    );
+    expect(secretCall?.args[0].input.WithDecryption).toBe(true);
   });
 
   it("throws when a parameter is unset", async () => {

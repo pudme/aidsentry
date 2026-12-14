@@ -234,6 +234,83 @@ describe("Phase 1 infra — no domain", () => {
     });
   });
 
+  it("no SSM::Parameter in any stack holds the unsubscribe signing secret", () => {
+    for (const stacks of [synthNoDomain(), synthWithDomain()]) {
+      for (const stack of Object.values(stacks)) {
+        const params = Template.fromStack(stack).findResources("AWS::SSM::Parameter");
+        for (const [logicalId, resource] of Object.entries(params)) {
+          const blob = JSON.stringify({ logicalId, resource }).toLowerCase();
+          expect(blob, `${stack.stackName}/${logicalId}`).not.toContain("signingsecret");
+          expect(blob, `${stack.stackName}/${logicalId}`).not.toContain("signing_secret");
+        }
+      }
+    }
+  });
+
+  it("API reads the signing secret by exact ARN and decrypts only via SSM with aws/ssm", () => {
+    const { api } = synthNoDomain();
+    const template = Template.fromStack(api);
+    const secretArn = {
+      "Fn::Join": [
+        "",
+        [
+          "arn:",
+          { Ref: "AWS::Partition" },
+          ":ssm:us-east-1:000000000000:parameter/aidsentry/dev/unsubscribeSigningSecret",
+        ],
+      ],
+    };
+    template.hasResourceProperties("AWS::IAM::Policy", {
+      PolicyDocument: {
+        Statement: Match.arrayWith([
+          Match.objectLike({
+            Sid: "ReadUnsubscribeSigningSecret",
+            Action: "ssm:GetParameter",
+            Effect: "Allow",
+            Resource: secretArn,
+          }),
+          Match.objectLike({
+            Sid: "DecryptUnsubscribeSigningSecret",
+            Action: "kms:Decrypt",
+            Condition: {
+              StringEquals: {
+                "kms:ViaService": "ssm.us-east-1.amazonaws.com",
+                "kms:EncryptionContext:PARAMETER_ARN": secretArn,
+              },
+              "ForAnyValue:StringEquals": { "kms:ResourceAliases": "alias/aws/ssm" },
+            },
+          }),
+        ]),
+      },
+    });
+    const policies = JSON.stringify(template.findResources("AWS::IAM::Policy"));
+    expect(policies).not.toMatch(/unsubscribeSigningSecret[^"]*\*/);
+  });
+
+  it("/api/* forwards CloudFront-Viewer-Address and not all viewer headers", () => {
+    const { web } = synthNoDomain();
+    const template = Template.fromStack(web);
+    template.hasResourceProperties("AWS::CloudFront::OriginRequestPolicy", {
+      OriginRequestPolicyConfig: Match.objectLike({
+        HeadersConfig: {
+          HeaderBehavior: "whitelist",
+          Headers: Match.arrayWith(["CloudFront-Viewer-Address", "Sec-Fetch-Site"]),
+        },
+      }),
+    });
+    const policyJson = JSON.stringify(
+      template.findResources("AWS::CloudFront::OriginRequestPolicy"),
+    );
+    expect(policyJson.toLowerCase()).not.toContain("x-forwarded-for");
+  });
+
+  it("table has a TTL attribute for rate-limit counters", () => {
+    const { data } = synthNoDomain();
+    Template.fromStack(data).hasResourceProperties("AWS::DynamoDB::Table", {
+      TimeToLiveSpecification: { AttributeName: "ttl", Enabled: true },
+    });
+  });
+
   it("has no unsuppressed cdk-nag AwsSolutions errors", () => {
     const stacks = synthNoDomain();
     for (const stack of Object.values(stacks)) {

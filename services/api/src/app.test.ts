@@ -9,6 +9,7 @@ import {
   LocalUserDirectory,
   SystemClock,
 } from "@aidsentry/adapters/local";
+import { ApiGatewayJwtClaimsVerifier } from "@aidsentry/adapters/aws";
 import { LeadService, LocalAuthService, OrgService, QUIZ_QUESTIONS } from "@aidsentry/core";
 import { createApp } from "./app.js";
 import type { AppDeps } from "./deps.js";
@@ -39,7 +40,10 @@ function testDeps(mode: "local" | "aws" = "local"): AppDeps {
     }),
     mailer: localMailer,
     auth: {
-      verifyAccessToken: async (token: string) => localAuthService.verifyAccessToken(token),
+      verifyAccessToken: async (token: string) => ({
+        ...localAuthService.verifyAccessToken(token),
+        emailVerified: true,
+      }),
     },
     payments: new LocalPayments(),
     clock,
@@ -55,6 +59,16 @@ function testDeps(mode: "local" | "aws" = "local"): AppDeps {
     signingSecret: "test-secret",
     adminEmails: ["owner@riverside-cosmetology.example"],
   };
+}
+
+/** What @hono/node-server passes as `c.env`. */
+function socketEnv(remoteAddress: string) {
+  return { incoming: { socket: { remoteAddress } } };
+}
+
+/** What hono/aws-lambda passes as `c.env`. */
+function lambdaEnv(sourceIp: string) {
+  return { event: { requestContext: { http: { sourceIp } } } };
 }
 
 function quizAnswersAll(value: "yes" | "no" | "not_sure" = "no") {
@@ -356,7 +370,7 @@ describe("public quiz", () => {
     const emails = await mailer.list();
     const report = emails.find((e) => e.to === "lead@school.test");
     expect(report?.text).toContain("Unsubscribe");
-    expect(report?.text).toMatch(/\/api\/public\/unsubscribe\?token=/);
+    expect(report?.text).toMatch(/\/unsubscribe\?token=/);
   });
 
   it("silently drops honeypot submissions", async () => {
@@ -376,7 +390,7 @@ describe("public quiz", () => {
     expect(body.ignored).toBe(true);
   });
 
-  it("returns 429 on the 11th submit within a minute from one IP", async () => {
+  it("returns 429 on the 11th submit within a minute from one socket address", async () => {
     const deps = testDeps();
     const app = createApp(deps);
     const payload = {
@@ -385,18 +399,239 @@ describe("public quiz", () => {
       companyWebsite: "",
     };
     for (let i = 0; i < 10; i += 1) {
-      const res = await app.request("/api/public/quiz", {
-        method: "POST",
-        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.20" },
-        body: JSON.stringify(payload),
-      });
+      const res = await app.request(
+        "/api/public/quiz",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        },
+        socketEnv("198.51.100.20"),
+      );
       expect(res.status).toBe(200);
     }
-    const limited = await app.request("/api/public/quiz", {
-      method: "POST",
-      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.20" },
-      body: JSON.stringify(payload),
-    });
+    const limited = await app.request(
+      "/api/public/quiz",
+      {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify(payload),
+      },
+      socketEnv("198.51.100.20"),
+    );
     expect(limited.status).toBe(429);
+  });
+
+  it("spoofed X-Forwarded-For / X-Real-IP do not bypass the 429 (local socket)", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    const payload = {
+      answers: quizAnswersAll("yes"),
+      formOpenedAt: Date.now() - 10_000,
+      companyWebsite: "",
+    };
+    const statuses: number[] = [];
+    for (let i = 0; i < 12; i += 1) {
+      const res = await app.request(
+        "/api/public/quiz",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "x-forwarded-for": `203.0.113.${i}, 10.0.0.1`,
+            "x-real-ip": `192.0.2.${i}`,
+          },
+          body: JSON.stringify(payload),
+        },
+        socketEnv("198.51.100.30"),
+      );
+      statuses.push(res.status);
+    }
+    expect(statuses.slice(0, 10).every((s) => s === 200)).toBe(true);
+    expect(statuses.slice(10)).toEqual([429, 429]);
+  });
+
+  it("spoofed X-Forwarded-For does not bypass the 429 (aws: CloudFront-Viewer-Address)", async () => {
+    const deps = testDeps("aws");
+    const app = createApp(deps);
+    const payload = {
+      answers: quizAnswersAll("yes"),
+      formOpenedAt: Date.now() - 10_000,
+      companyWebsite: "",
+    };
+    const statuses: number[] = [];
+    for (let i = 0; i < 11; i += 1) {
+      const res = await app.request(
+        "/api/public/quiz",
+        {
+          method: "POST",
+          headers: {
+            "content-type": "application/json",
+            "cloudfront-viewer-address": "2001:db8::7:51234",
+            "x-forwarded-for": `203.0.113.${i}`,
+          },
+          body: JSON.stringify(payload),
+        },
+        lambdaEnv("130.176.0.1"),
+      );
+      statuses.push(res.status);
+    }
+    expect(statuses.at(-1)).toBe(429);
+  });
+
+  it("sends at most 3 report emails per recipient per 24h and silently skips the 4th", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    const email = `capped-${Date.now()}-${Math.random().toString(36).slice(2)}@school.test`;
+    for (let i = 0; i < 4; i += 1) {
+      const res = await app.request(
+        "/api/public/quiz",
+        {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            answers: quizAnswersAll("no"),
+            email,
+            school: "Capped School",
+            consent: true,
+            formOpenedAt: Date.now() - 10_000,
+          }),
+        },
+        // Distinct IPs so the per-IP limit is not what stops the 4th email.
+        socketEnv(`198.51.100.${40 + i}`),
+      );
+      expect(res.status).toBe(200);
+      const body = (await res.json()) as { emailed: boolean };
+      expect(body.emailed).toBe(true);
+    }
+    const mailer = deps.localMailer;
+    if (!mailer) throw new Error("expected localMailer");
+    const sent = (await mailer.list()).filter((e) => e.to === email);
+    expect(sent).toHaveLength(3);
+    const leads = await deps.leadService.listLeads();
+    expect(leads.filter((l) => l.email === email)).toHaveLength(4);
+  });
+});
+
+describe("unsubscribe", () => {
+  async function reportToken(deps: AppDeps, email: string): Promise<string> {
+    await deps.leadService.createLeadAndSendReport({
+      email,
+      school: "Unsub School",
+      consent: true,
+      answers: quizAnswersAll("no"),
+    });
+    const mailer = deps.localMailer;
+    if (!mailer) throw new Error("expected localMailer");
+    const report = (await mailer.list()).find((e) => e.to === email);
+    expect(report?.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
+    expect(report?.headers?.["List-Unsubscribe"]).toMatch(
+      /^<http:\/\/127\.0\.0\.1:4318\/api\/public\/unsubscribe\?token=[^>]+>$/,
+    );
+    const match = report?.text.match(/\/unsubscribe\?token=([^\s]+)/);
+    expect(report?.text).toMatch(/http:\/\/127\.0\.0\.1:4318\/unsubscribe\?token=/);
+    if (!match?.[1]) throw new Error("no unsubscribe link");
+    return decodeURIComponent(match[1]);
+  }
+
+  it("GET shows a confirm form and does not unsubscribe", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    const email = `unsub-get-${Date.now()}@school.test`;
+    const token = await reportToken(deps, email);
+    const res = await app.request(`/api/public/unsubscribe?token=${encodeURIComponent(token)}`);
+    expect(res.status).toBe(200);
+    const html = await res.text();
+    expect(html).toContain('<form method="post"');
+    expect(html).toContain("Confirm unsubscribe");
+    const lead = (await deps.leadService.listLeads()).find((l) => l.email === email);
+    expect(lead?.unsubscribedAt).toBeUndefined();
+  });
+
+  it("POST with JSON token unsubscribes", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    const email = `unsub-post-${Date.now()}@school.test`;
+    const token = await reportToken(deps, email);
+    const res = await app.request("/api/public/unsubscribe", {
+      method: "POST",
+      headers: { "content-type": "application/json", "sec-fetch-site": "same-origin" },
+      body: JSON.stringify({ token }),
+    });
+    expect(res.status).toBe(200);
+    const lead = (await deps.leadService.listLeads()).find((l) => l.email === email);
+    expect(lead?.unsubscribedAt).toBeTruthy();
+  });
+
+  it("RFC 8058 one-click POST (token in query, form body) unsubscribes", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    const email = `unsub-oneclick-${Date.now()}@school.test`;
+    const token = await reportToken(deps, email);
+    const res = await app.request(`/api/public/unsubscribe?token=${encodeURIComponent(token)}`, {
+      method: "POST",
+      headers: { "content-type": "application/x-www-form-urlencoded" },
+      body: "List-Unsubscribe=One-Click",
+    });
+    expect(res.status).toBe(200);
+    const lead = (await deps.leadService.listLeads()).find((l) => l.email === email);
+    expect(lead?.unsubscribedAt).toBeTruthy();
+  });
+
+  it("POST rejects a tampered token", async () => {
+    const app = createApp(testDeps());
+    const res = await app.request("/api/public/unsubscribe", {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ token: "bad.token-value" }),
+    });
+    expect(res.status).toBe(400);
+  });
+});
+
+describe("admin leads allowlist", () => {
+  function adminDeps(claims: Record<string, string>): AppDeps {
+    const deps = testDeps("aws");
+    deps.auth = new ApiGatewayJwtClaimsVerifier(
+      {
+        verifyAccessToken: async () => {
+          throw new Error("fallback not expected");
+        },
+      },
+      () => claims,
+    );
+    return deps;
+  }
+
+  const adminClaims = {
+    sub: "user_admin",
+    orgId: "org_admin",
+    role: "owner",
+    email: "owner@riverside-cosmetology.example",
+  };
+
+  it("allowlisted admin with a verified email (access token) gets the leads", async () => {
+    const app = createApp(adminDeps({ ...adminClaims, token_use: "access" }));
+    const res = await app.request("/api/admin/leads", {
+      headers: { authorization: "Bearer t" },
+    });
+    expect(res.status).toBe(200);
+  });
+
+  it("allowlisted admin token without a verified email gets 403", async () => {
+    const app = createApp(adminDeps({ ...adminClaims, token_use: "id", email_verified: "false" }));
+    const res = await app.request("/api/admin/leads", {
+      headers: { authorization: "Bearer t" },
+    });
+    expect(res.status).toBe(403);
+  });
+
+  it("token with no email claim is rejected with 401, not given a placeholder", async () => {
+    const { email: _email, ...noEmail } = adminClaims;
+    const app = createApp(adminDeps({ ...noEmail, token_use: "access" }));
+    const res = await app.request("/api/admin/leads", {
+      headers: { authorization: "Bearer t" },
+    });
+    expect(res.status).toBe(401);
   });
 });

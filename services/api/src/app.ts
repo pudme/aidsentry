@@ -24,6 +24,8 @@ export function createApp(deps: AppDeps): Hono<ApiEnv> {
     for (const [key, value] of Object.entries(SECURITY_HEADERS)) {
       c.header(key, value);
     }
+    // CloudFront's /api/* cache policy honours origin Cache-Control; API responses are never shared.
+    c.header("Cache-Control", "no-store");
 
     if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS") {
       const site = c.req.header("sec-fetch-site");

@@ -19,6 +19,7 @@ import { SecurityPage } from "./pages/SecurityPage";
 import { SignInPage } from "./pages/SignInPage";
 import { SignUpPage } from "./pages/SignUpPage";
 import { TeamPage } from "./pages/TeamPage";
+import { UnsubscribePage } from "./pages/UnsubscribePage";
 
 export function App() {
   return (
@@ -35,6 +36,7 @@ export function App() {
           <Route path="/privacy" element={<PrivacyPage />} />
           <Route path="/contact" element={<ContactPage />} />
           <Route path="/admin/leads" element={<AdminLeadsPage />} />
+          <Route path="/unsubscribe" element={<UnsubscribePage />} />
           <Route path="/sign-up" element={<SignUpPage />} />
           <Route path="/sign-in" element={<SignInPage />} />
           <Route path="/mfa-setup" element={<MfaSetupPage />} />

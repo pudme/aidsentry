@@ -33,24 +33,47 @@ test("completes quiz logged out, emails report, unsubscribe works", async ({ pag
   await page.getByRole("button", { name: "Send my report" }).click();
   await expect(page.getByText(/Report emailed/i)).toBeVisible();
 
-  let unsubscribePath = "";
+  let unsubscribePagePath = "";
+  let oneClickUrl = "";
   await expect
     .poll(async () => {
       const res = await request.get("/api/dev/outbox");
       const body = (await res.json()) as {
-        emails: Array<{ to: string; subject: string; text: string }>;
+        emails: Array<{
+          to: string;
+          subject: string;
+          text: string;
+          headers?: Record<string, string>;
+        }>;
       };
       const report = body.emails.find((e) => e.to === leadEmail);
       if (!report) return false;
-      const match = report.text.match(/\/api\/public\/unsubscribe\?token=[^\s]+/);
+      const match = report.text.match(/\/unsubscribe\?token=[^\s]+/);
       if (!match) return false;
-      unsubscribePath = match[0];
+      unsubscribePagePath = match[0];
+      oneClickUrl = report.headers?.["List-Unsubscribe"] ?? "";
+      expect(report.headers?.["List-Unsubscribe-Post"]).toBe("List-Unsubscribe=One-Click");
       return report.subject.includes("GLBA readiness score");
     })
     .toBe(true);
+  expect(unsubscribePagePath.startsWith("/unsubscribe?token=")).toBe(true);
+  expect(oneClickUrl).toMatch(/^<.+\/api\/public\/unsubscribe\?token=.+>$/);
 
-  const unsub = await request.get(unsubscribePath);
+  // GET on the one-click URL shows a confirm form only (no state change).
+  const oneClickPath =
+    new URL(oneClickUrl.slice(1, -1)).pathname + new URL(oneClickUrl.slice(1, -1)).search;
+  const confirmOnly = await request.get(oneClickPath);
+  expect(confirmOnly.status()).toBe(200);
+  expect(await confirmOnly.text()).toContain("Confirm unsubscribe");
+
+  // Web page: loading it does not unsubscribe; the button POSTs.
+  await page.goto(unsubscribePagePath);
+  await expect(page.getByRole("heading", { name: "Unsubscribe" })).toBeVisible();
+  const unsubResponse = page.waitForResponse(
+    (res) => res.url().includes("/api/public/unsubscribe") && res.request().method() === "POST",
+  );
+  await page.getByRole("button", { name: "Confirm unsubscribe" }).click();
+  const unsub = await unsubResponse;
   expect(unsub.status()).toBe(200);
-  const unsubBody = (await unsub.json()) as { ok: boolean };
-  expect(unsubBody.ok).toBe(true);
+  await expect(page.getByRole("status")).toHaveText(/You are unsubscribed/);
 });

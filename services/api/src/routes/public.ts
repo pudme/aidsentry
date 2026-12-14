@@ -7,6 +7,7 @@ import {
   scoreQuiz,
 } from "@aidsentry/core";
 import type { ApiEnv } from "../app.js";
+import { resolveClientIp } from "../client-ip.js";
 
 const AnswerSchema = z.object({
   questionId: z.string().min(1),
@@ -28,12 +29,54 @@ const QuizSubmitSchema = z
 
 const MIN_FORM_MS = 2_000;
 
-function clientIp(c: { req: { header: (name: string) => string | undefined } }): string {
-  const forwarded = c.req.header("x-forwarded-for");
-  if (forwarded) {
-    return forwarded.split(",")[0]?.trim() || "unknown";
+const TOKEN_PATTERN = /^[A-Za-z0-9_\-.]{10,1024}$/;
+
+function escapeHtml(value: string): string {
+  return value
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;")
+    .replaceAll("'", "&#39;");
+}
+
+function unsubscribeHtml(title: string, body: string): string {
+  return [
+    "<!doctype html>",
+    '<html lang="en"><head><meta charset="utf-8">',
+    '<meta name="viewport" content="width=device-width, initial-scale=1">',
+    '<meta name="robots" content="noindex">',
+    `<title>${escapeHtml(title)} · AidSentry</title></head>`,
+    '<body style="font-family: system-ui, sans-serif; max-width: 32rem; margin: 4rem auto; padding: 0 1rem; line-height: 1.5">',
+    `<h1>${escapeHtml(title)}</h1>`,
+    body,
+    "</body></html>",
+  ].join("");
+}
+
+async function readUnsubscribeToken(c: {
+  req: {
+    query: (name: string) => string | undefined;
+    header: (name: string) => string | undefined;
+    json: () => Promise<unknown>;
+    parseBody: () => Promise<Record<string, unknown>>;
+  };
+}): Promise<string | undefined> {
+  const fromQuery = c.req.query("token");
+  if (fromQuery) return fromQuery;
+  const contentType = c.req.header("content-type") ?? "";
+  if (contentType.includes("application/json")) {
+    const body = (await c.req.json().catch(() => ({}))) as { token?: unknown };
+    return typeof body.token === "string" ? body.token : undefined;
   }
-  return c.req.header("x-real-ip") ?? "unknown";
+  if (
+    contentType.includes("application/x-www-form-urlencoded") ||
+    contentType.includes("multipart/form-data")
+  ) {
+    const body = await c.req.parseBody();
+    return typeof body.token === "string" ? body.token : undefined;
+  }
+  return undefined;
 }
 
 export function publicRoutes(): Hono<ApiEnv> {
@@ -58,7 +101,12 @@ export function publicRoutes(): Hono<ApiEnv> {
       return c.json({ ok: true, ignored: true });
     }
 
-    await consumeRateLimit(deps.db, deps.clock, clientIp(c), {
+    const ip = resolveClientIp({
+      mode: deps.mode,
+      header: (name) => c.req.header(name),
+      env: c.env,
+    });
+    await consumeRateLimit(deps.db, deps.clock, ip, {
       keyPrefix: "quiz",
       limit: 10,
       windowSeconds: 60,
@@ -93,17 +141,58 @@ export function publicRoutes(): Hono<ApiEnv> {
     });
   });
 
-  app.get("/api/public/unsubscribe", async (c) => {
+  // GET never changes state: link scanners and prefetchers follow GET links in email.
+  app.get("/api/public/unsubscribe", (c) => {
     const deps = c.get("deps");
     const token = c.req.query("token");
-    if (!token) {
-      return c.json({ error: { code: "VALIDATION", message: "Missing token" } }, 400);
+    if (!token || !TOKEN_PATTERN.test(token) || !parseUnsubscribeToken(token, deps.signingSecret)) {
+      return c.html(
+        unsubscribeHtml(
+          "Invalid unsubscribe link",
+          "<p>This link is invalid or has been altered. Use the link from your most recent AidSentry email.</p>",
+        ),
+        400,
+      );
     }
-    const email = parseUnsubscribeToken(token, deps.signingSecret);
+    const action = `/api/public/unsubscribe?token=${encodeURIComponent(token)}`;
+    return c.html(
+      unsubscribeHtml(
+        "Unsubscribe from AidSentry emails",
+        [
+          "<p>Confirm below and we will stop sending readiness report emails to this address.</p>",
+          `<form method="post" action="${escapeHtml(action)}">`,
+          '<button type="submit" style="font: inherit; padding: 0.6rem 1.2rem; cursor: pointer">Confirm unsubscribe</button>',
+          "</form>",
+        ].join(""),
+      ),
+    );
+  });
+
+  // Handles the confirm form, the web /unsubscribe page (JSON), and RFC 8058 one-click
+  // (form body `List-Unsubscribe=One-Click`, token in the List-Unsubscribe URL query).
+  app.post("/api/public/unsubscribe", async (c) => {
+    const deps = c.get("deps");
+    const token = await readUnsubscribeToken(c);
+    const email =
+      token && TOKEN_PATTERN.test(token)
+        ? parseUnsubscribeToken(token, deps.signingSecret)
+        : undefined;
+    const wantsHtml = (c.req.header("accept") ?? "").includes("text/html");
     if (!email) {
+      if (wantsHtml) {
+        return c.html(
+          unsubscribeHtml("Invalid unsubscribe link", "<p>This link is invalid.</p>"),
+          400,
+        );
+      }
       return c.json({ error: { code: "VALIDATION", message: "Invalid unsubscribe link" } }, 400);
     }
     await deps.leadService.unsubscribe(email);
+    if (wantsHtml) {
+      return c.html(
+        unsubscribeHtml("You are unsubscribed", "<p>We will not email this address again.</p>"),
+      );
+    }
     return c.json({ ok: true, message: "You have been unsubscribed." });
   });
 

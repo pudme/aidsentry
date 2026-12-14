@@ -12,6 +12,32 @@
 
 **Why:** Cheapest internal admin gate before a dedicated staff role exists.
 
+**Hardening:** The allowlist only trusts a **verified** email. Pre-token V2 writes `email` onto access tokens only when Cognito has `email_verified=true`; ID tokens carry Cognito's own `email_verified`. `ApiGatewayJwtClaimsVerifier` returns 401 for tokens with no email claim (it no longer invents `${sub}@users.invalid`), and `assertAdminEmail` returns 403 unless `emailVerified === true`.
+
+## 2026-03-22 — Unsubscribe signing secret is operator-created SecureString
+
+**Decision:** No stack creates `/aidsentry/{stage}/unsubscribeSigningSecret`. The operator creates it as an SSM SecureString (`openssl rand -base64 48`). The API Lambda reads it with `WithDecryption: true` at cold start. Its role gets `ssm:GetParameter` on that exact parameter ARN, plus `kms:Decrypt` that only applies under three conditions: `kms:ViaService=ssm.<region>`, `kms:ResourceAliases=alias/aws/ssm`, and the `PARAMETER_ARN` encryption context equal to that parameter. A CDK test fails if any `AWS::SSM::Parameter` in any stack holds a signing secret.
+
+**Why:** CloudFormation cannot create SecureStrings, so a CDK-created parameter would be a plain String whose value sits in the synthesized template.
+
+## 2026-03-22 — Client IP and atomic rate limits
+
+**Decision:**
+
+- `X-Forwarded-For` and `X-Real-IP` are never read.
+- **AWS:** the CloudFront `/api/*` behavior uses an allowlist origin request policy that forwards `CloudFront-Viewer-Address`, and the API uses its IP part. If the header is absent, it falls back to `requestContext.http.sourceIp`. `Authorization` reaches the origin through a cache policy with TTL 0/0/1s; every API response sends `Cache-Control: no-store`, so nothing is cached.
+- **Local:** the API uses the Node socket's remote address.
+- **Counters:** each is a single DynamoDB `UpdateItem ADD count` with the condition `attribute_not_exists(count) OR count < limit`, so concurrent requests cannot overshoot. Counter items carry a `ttl` attribute, and table TTL is enabled. The in-memory DB does the same check-and-set synchronously.
+- **Per recipient:** at most 3 report emails per address per fixed 24h window. Above that, the lead is still stored, but no email is sent and the response does not change, so the cap cannot be probed.
+
+**Residual risk:** someone who calls the `execute-api` URL directly, bypassing CloudFront, can set `CloudFront-Viewer-Address` themselves. The fix is a later-phase origin-verify secret header, or WAF on CloudFront plus a private API origin. The per-recipient cap still bounds the mail-bomb risk in that case.
+
+## 2026-03-22 — Unsubscribe is confirm-then-POST (RFC 8058)
+
+**Decision:** `GET /api/public/unsubscribe` and the web `/unsubscribe` page only render a confirm button. `POST /api/public/unsubscribe` performs the unsubscribe. It takes the token from the query (one-click), from a JSON body, or from a form body. Report emails carry `List-Unsubscribe: <…/api/public/unsubscribe?token=…>` and `List-Unsubscribe-Post: List-Unsubscribe=One-Click`. SES sends those emails through `SendRawEmail`, because `SendEmail` cannot set custom headers.
+
+**Why:** Mail security scanners and link prefetchers follow GET links, and they were silently unsubscribing recipients.
+
 ## 2026-03-22 — Cognito FeaturePlan.ESSENTIALS + Pre Token Generation V2_0
 
 **Decision:** User pool uses `FeaturePlan.ESSENTIALS` (not Lite or Plus) and registers pre-token generation via `userPool.addTrigger(UserPoolOperation.PRE_TOKEN_GENERATION_CONFIG, fn, LambdaVersion.V2_0)` returning `claimsAndScopeOverrideDetails` for both access and ID tokens (`orgId` / `role`).

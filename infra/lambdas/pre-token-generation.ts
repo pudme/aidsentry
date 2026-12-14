@@ -20,17 +20,23 @@ export interface PreTokenGenerationV2Event {
  * Cognito Pre Token Generation V2_0 trigger.
  * Writes orgId/role onto both access and ID tokens when custom:orgId is present.
  * Never defaults role to contributor when org is missing.
+ * Adds `email` to the access token only when Cognito marks the email verified, so on an access
+ * token the claim's presence means "verified". The API rejects tokens without it.
  */
 export function applyPreTokenClaims(event: PreTokenGenerationV2Event): PreTokenGenerationV2Event {
-  const orgId = event.request.userAttributes["custom:orgId"]?.trim();
-  const role = event.request.userAttributes["custom:role"]?.trim();
+  const attrs = event.request.userAttributes;
+  const orgId = attrs["custom:orgId"]?.trim();
+  const role = attrs["custom:role"]?.trim();
+  const email = attrs.email?.trim().toLowerCase();
+  const emailClaims: Record<string, string> =
+    attrs.email_verified === "true" && email ? { email } : {};
 
   if (!orgId) {
     const suppress = ["custom:orgId", "custom:role", "orgId", "role"];
     event.response = {
       claimsAndScopeOverrideDetails: {
         accessTokenGeneration: {
-          claimsToAddOrOverride: {},
+          claimsToAddOrOverride: { ...emailClaims },
           claimsToSuppress: suppress,
         },
         idTokenGeneration: {
@@ -42,7 +48,7 @@ export function applyPreTokenClaims(event: PreTokenGenerationV2Event): PreTokenG
     return event;
   }
 
-  const claimsToAddOrOverride: Record<string, string> = {
+  const orgClaims: Record<string, string> = {
     "custom:orgId": orgId,
     orgId,
     ...(role ? { "custom:role": role, role } : {}),
@@ -50,8 +56,8 @@ export function applyPreTokenClaims(event: PreTokenGenerationV2Event): PreTokenG
 
   event.response = {
     claimsAndScopeOverrideDetails: {
-      accessTokenGeneration: { claimsToAddOrOverride },
-      idTokenGeneration: { claimsToAddOrOverride },
+      accessTokenGeneration: { claimsToAddOrOverride: { ...orgClaims, ...emailClaims } },
+      idTokenGeneration: { claimsToAddOrOverride: orgClaims },
     },
   };
   return event;

@@ -95,7 +95,11 @@ export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
     }),
     mailer: localMailer,
     auth: {
-      verifyAccessToken: async (token: string) => localAuthService.verifyAccessToken(token),
+      // Local accounts are dev fixtures with no inbox round-trip; treat their email as verified.
+      verifyAccessToken: async (token: string) => ({
+        ...localAuthService.verifyAccessToken(token),
+        emailVerified: true,
+      }),
     },
     payments: new LocalPayments(),
     clock,

@@ -41,4 +41,40 @@ describe("pre-token-generation V2", () => {
       result.response.claimsAndScopeOverrideDetails?.idTokenGeneration?.claimsToAddOrOverride,
     ).toEqual({});
   });
+
+  it("adds email to the access token only when email_verified is true", () => {
+    const verified = applyPreTokenClaims(
+      baseEvent({
+        "custom:orgId": "org_abc",
+        "custom:role": "owner",
+        email: "Owner@School.edu",
+        email_verified: "true",
+      }),
+    );
+    expect(
+      verified.response.claimsAndScopeOverrideDetails?.accessTokenGeneration?.claimsToAddOrOverride,
+    ).toMatchObject({ email: "owner@school.edu", orgId: "org_abc" });
+
+    const unverified = applyPreTokenClaims(
+      baseEvent({
+        "custom:orgId": "org_abc",
+        "custom:role": "owner",
+        email: "owner@school.edu",
+        email_verified: "false",
+      }),
+    );
+    expect(
+      unverified.response.claimsAndScopeOverrideDetails?.accessTokenGeneration
+        ?.claimsToAddOrOverride,
+    ).not.toHaveProperty("email");
+  });
+
+  it("adds verified email before bootstrap (no orgId yet)", () => {
+    const result = applyPreTokenClaims(
+      baseEvent({ email: "new@school.edu", email_verified: "true" }),
+    );
+    expect(
+      result.response.claimsAndScopeOverrideDetails?.accessTokenGeneration?.claimsToAddOrOverride,
+    ).toEqual({ email: "new@school.edu" });
+  });
 });

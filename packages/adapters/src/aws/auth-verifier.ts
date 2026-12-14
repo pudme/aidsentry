@@ -6,6 +6,17 @@ import {
   type VerifiedIdentity,
 } from "@aidsentry/core";
 
+/**
+ * ID tokens carry Cognito's own `email_verified` (boolean in the JWT, stringified by API Gateway).
+ * Access tokens only carry `email` when the pre-token trigger saw `email_verified=true`.
+ */
+function isEmailVerified(claims: Record<string, unknown>): boolean {
+  if (claims.token_use === "access") {
+    return typeof claims.email === "string" && claims.email.length > 0;
+  }
+  return claims.email_verified === true || claims.email_verified === "true";
+}
+
 export interface AwsCognitoAuthVerifierOptions {
   userPoolId: string;
   clientId: string;
@@ -42,11 +53,13 @@ export class AwsCognitoAuthVerifier implements AuthVerifier {
 
       const orgIdRaw = payload["custom:orgId"] ?? payload.orgId;
       const roleRaw = payload["custom:role"] ?? payload.role;
-      const email = payload.email;
-      const userId = payload.sub;
+      if (typeof payload.email !== "string" || payload.email.length === 0) {
+        throw new AppError("UNAUTHORIZED", "Token has no verified email claim", 401);
+      }
       return VerifiedIdentitySchema.parse({
-        userId,
-        email,
+        userId: payload.sub,
+        email: payload.email,
+        emailVerified: isEmailVerified(payload),
         orgId: typeof orgIdRaw === "string" && orgIdRaw.length > 0 ? orgIdRaw : undefined,
         role: typeof roleRaw === "string" && roleRaw.length > 0 ? roleRaw : undefined,
       });
@@ -72,14 +85,23 @@ export class ApiGatewayJwtClaimsVerifier implements AuthVerifier {
   async verifyAccessToken(token: string): Promise<VerifiedIdentity> {
     const claims = this.getAuthorizerClaims();
     if (claims?.sub) {
+      // Pre-token V2 only writes `email` onto access tokens when Cognito has verified it.
+      if (!claims.email) {
+        throw new AppError("UNAUTHORIZED", "Token has no verified email claim", 401);
+      }
       const orgId = claims["custom:orgId"] ?? claims.orgId;
       const role = claims["custom:role"] ?? claims.role;
-      return VerifiedIdentitySchema.parse({
+      const parsed = VerifiedIdentitySchema.safeParse({
         userId: claims.sub,
-        email: claims.email ?? `${claims.sub}@users.invalid`,
+        email: claims.email,
+        emailVerified: isEmailVerified(claims),
         orgId: orgId && orgId.length > 0 ? orgId : undefined,
         role: role && role.length > 0 ? role : undefined,
       });
+      if (!parsed.success) {
+        throw new AppError("UNAUTHORIZED", "Invalid token claims", 401);
+      }
+      return parsed.data;
     }
     return this.fallback.verifyAccessToken(token);
   }

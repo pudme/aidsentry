@@ -39,6 +39,8 @@ export type AuthClaims = z.infer<typeof AuthClaimsSchema>;
 export const VerifiedIdentitySchema = z.object({
   userId: z.string().min(1),
   email: z.string().email(),
+  /** True only when the IdP asserted the address is verified. Admin checks require it. */
+  emailVerified: z.boolean().optional(),
   orgId: z.string().min(1).optional(),
   role: RoleSchema.optional(),
 });

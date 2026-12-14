@@ -19,6 +19,7 @@ export class DataStack extends cdk.Stack {
   readonly fromEmailParamName: string;
   readonly supportEmailParamName: string;
   readonly appUrlParamName: string;
+  readonly unsubscribeSigningSecretParamName: string;
 
   constructor(scope: Construct, id: string, props: DataStackProps) {
     super(scope, id, props);
@@ -29,6 +30,7 @@ export class DataStack extends cdk.Stack {
     this.appUrlParamName = `/aidsentry/${config.stage}/appUrl`;
     this.fromEmailParamName = `/aidsentry/${config.stage}/fromEmail`;
     this.supportEmailParamName = `/aidsentry/${config.stage}/supportEmail`;
+    this.unsubscribeSigningSecretParamName = `/aidsentry/${config.stage}/unsubscribeSigningSecret`;
 
     // Values must be set for real deploys (FROM_EMAIL/SUPPORT_EMAIL env or console).
     // "unset" makes loadColdStartConfig fail closed until operators fill them in.
@@ -41,6 +43,11 @@ export class DataStack extends cdk.Stack {
       parameterName: this.supportEmailParamName,
       stringValue: config.supportEmail ?? "unset",
       description: "Support inbox shown in product copy",
+    });
+    new ssm.StringParameter(this, "UnsubscribeSigningSecretParam", {
+      parameterName: this.unsubscribeSigningSecretParamName,
+      stringValue: process.env.UNSUBSCRIBE_SIGNING_SECRET ?? "unset",
+      description: "HMAC secret for public unsubscribe links",
     });
 
     this.key = new kms.Key(this, "DataKey", {

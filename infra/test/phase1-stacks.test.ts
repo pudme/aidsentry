@@ -49,6 +49,7 @@ function wireAuthApiWeb(
     appUrlParamName: data.appUrlParamName,
     fromEmailParamName: data.fromEmailParamName,
     supportEmailParamName: data.supportEmailParamName,
+    unsubscribeSigningSecretParamName: data.unsubscribeSigningSecretParamName,
   });
   const web = new WebStack(app, "Web", {
     env,

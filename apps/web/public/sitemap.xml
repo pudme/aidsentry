@@ -1,0 +1,30 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">
+  <url>
+    <loc>http://127.0.0.1:4318/</loc>
+  </url>
+  <url>
+    <loc>http://127.0.0.1:4318/how-it-works</loc>
+  </url>
+  <url>
+    <loc>http://127.0.0.1:4318/pricing</loc>
+  </url>
+  <url>
+    <loc>http://127.0.0.1:4318/quiz</loc>
+  </url>
+  <url>
+    <loc>http://127.0.0.1:4318/about</loc>
+  </url>
+  <url>
+    <loc>http://127.0.0.1:4318/security</loc>
+  </url>
+  <url>
+    <loc>http://127.0.0.1:4318/terms</loc>
+  </url>
+  <url>
+    <loc>http://127.0.0.1:4318/privacy</loc>
+  </url>
+  <url>
+    <loc>http://127.0.0.1:4318/contact</loc>
+  </url>
+</urlset>

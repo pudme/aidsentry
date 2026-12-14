@@ -26,6 +26,7 @@ export interface ApiStackProps extends cdk.StackProps {
   appUrlParamName: string;
   fromEmailParamName: string;
   supportEmailParamName: string;
+  unsubscribeSigningSecretParamName: string;
 }
 
 export class ApiStack extends cdk.Stack {
@@ -57,6 +58,8 @@ export class ApiStack extends cdk.Stack {
         APP_URL_PARAM: props.appUrlParamName,
         FROM_EMAIL_PARAM: props.fromEmailParamName,
         SUPPORT_EMAIL_PARAM: props.supportEmailParamName,
+        UNSUBSCRIBE_SIGNING_SECRET_PARAM: props.unsubscribeSigningSecretParamName,
+        ADMIN_EMAILS: (props.config.adminEmails ?? []).join(","),
       },
       bundling: {
         minify: true,
@@ -81,6 +84,7 @@ export class ApiStack extends cdk.Stack {
       props.appUrlParamName,
       props.fromEmailParamName,
       props.supportEmailParamName,
+      props.unsubscribeSigningSecretParamName,
     ]) {
       const param = ssm.StringParameter.fromStringParameterName(
         this,
@@ -114,6 +118,11 @@ export class ApiStack extends cdk.Stack {
     this.httpApi.addRoutes({
       path: "/api/health",
       methods: [apigwv2.HttpMethod.GET],
+      integration,
+    });
+    this.httpApi.addRoutes({
+      path: "/api/public/{proxy+}",
+      methods: [apigwv2.HttpMethod.ANY],
       integration,
     });
     this.httpApi.addRoutes({

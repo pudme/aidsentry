@@ -11,6 +11,7 @@ import {
   tryConnectLocalDynamoDb,
 } from "@aidsentry/adapters/local";
 import {
+  LeadService,
   LocalAuthService,
   OrgService,
   type AuthVerifier,
@@ -33,12 +34,15 @@ export interface AppDeps {
   clock: Clock;
   scheduler: Scheduler;
   orgService: OrgService;
+  leadService: LeadService;
   localAuthService?: LocalAuthService;
   localAuth?: LocalAuthVerifier;
   localMailer?: LocalMailer;
   fromEmail: string;
   supportEmail: string;
   appUrl: string;
+  signingSecret: string;
+  adminEmails: string[];
 }
 
 function requireLocalMode(): void {
@@ -46,6 +50,14 @@ function requireLocalMode(): void {
   if (mode !== "local") {
     throw new Error("Local API server requires AIDSENTRY_MODE=local");
   }
+}
+
+function parseAdminEmails(): string[] {
+  const raw = process.env.ADMIN_EMAILS ?? "owner@riverside-cosmetology.example";
+  return raw
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
 }
 
 export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
@@ -68,6 +80,7 @@ export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
   const localMailer = new LocalMailer(outboxDir, fromEmail);
   const userDirectory = new LocalUserDirectory(db);
   const orgService = new OrgService(db, localMailer, clock, appUrl, userDirectory);
+  const leadService = new LeadService(db, localMailer, clock, appUrl, jwtSecret);
   const localAuthService = new LocalAuthService(db, clock, jwtSecret, orgService);
   const localAuth = new LocalAuthVerifier(jwtSecret);
 
@@ -88,11 +101,14 @@ export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
     clock,
     scheduler: new LocalScheduler(),
     orgService,
+    leadService,
     localAuthService,
     localAuth,
     localMailer,
     fromEmail,
     supportEmail,
     appUrl,
+    signingSecret: jwtSecret,
+    adminEmails: parseAdminEmails(),
   };
 }

@@ -7,6 +7,10 @@ export const config: StageConfig = {
   fromEmail: process.env.FROM_EMAIL,
   supportEmail: process.env.SUPPORT_EMAIL,
   alarmEmail: process.env.ALARM_EMAIL,
+  adminEmails: (process.env.ADMIN_EMAILS ?? "")
+    .split(",")
+    .map((e) => e.trim())
+    .filter(Boolean),
   enableWaf: false,
   stripeMode: "test",
 };

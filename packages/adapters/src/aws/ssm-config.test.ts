@@ -17,6 +17,8 @@ describe("loadColdStartConfig", () => {
       if (name.endsWith("/appUrl")) return { Parameter: { Value: "https://d123.cloudfront.net" } };
       if (name.endsWith("/fromEmail")) return { Parameter: { Value: "noreply@school.test" } };
       if (name.endsWith("/supportEmail")) return { Parameter: { Value: "support@school.test" } };
+      if (name.endsWith("/unsubscribeSigningSecret"))
+        return { Parameter: { Value: "test-signing-secret" } };
       return { Parameter: { Value: "" } };
     });
 
@@ -25,12 +27,14 @@ describe("loadColdStartConfig", () => {
       appUrlParam: "/aidsentry/dev/appUrl",
       fromEmailParam: "/aidsentry/dev/fromEmail",
       supportEmailParam: "/aidsentry/dev/supportEmail",
+      unsubscribeSigningSecretParam: "/aidsentry/dev/unsubscribeSigningSecret",
       client,
     });
     const second = await loadColdStartConfig({
       appUrlParam: "/aidsentry/dev/appUrl",
       fromEmailParam: "/aidsentry/dev/fromEmail",
       supportEmailParam: "/aidsentry/dev/supportEmail",
+      unsubscribeSigningSecretParam: "/aidsentry/dev/unsubscribeSigningSecret",
       client,
     });
 
@@ -38,9 +42,10 @@ describe("loadColdStartConfig", () => {
       appUrl: "https://d123.cloudfront.net",
       fromEmail: "noreply@school.test",
       supportEmail: "support@school.test",
+      unsubscribeSigningSecret: "test-signing-secret",
     });
     expect(second).toBe(first);
-    expect(ssmMock.commandCalls(GetParameterCommand)).toHaveLength(3);
+    expect(ssmMock.commandCalls(GetParameterCommand)).toHaveLength(4);
   });
 
   it("throws when a parameter is unset", async () => {
@@ -50,6 +55,7 @@ describe("loadColdStartConfig", () => {
         appUrlParam: "/aidsentry/dev/appUrl",
         fromEmailParam: "/aidsentry/dev/fromEmail",
         supportEmailParam: "/aidsentry/dev/supportEmail",
+        unsubscribeSigningSecretParam: "/aidsentry/dev/unsubscribeSigningSecret",
         client: new SSMClient({ region: "us-east-1" }),
       }),
     ).rejects.toThrow(/missing or unset/);

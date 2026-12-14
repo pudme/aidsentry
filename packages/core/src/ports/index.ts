@@ -1,6 +1,13 @@
 export type { Clock } from "./clock.js";
 export type { AuthVerifier } from "./auth-verifier.js";
-export type { Db, DbItem, PutItemInput, QueryInput, QueryResult } from "./db.js";
+export type {
+  Db,
+  DbItem,
+  PutItemInput,
+  QueryInput,
+  QueryResult,
+  TransactWriteInput,
+} from "./db.js";
 export type { FileStore, PresignGetInput, PresignPutInput, PresignedUrl } from "./file-store.js";
 export type { EmailMessage, Mailer } from "./mailer.js";
 export type {

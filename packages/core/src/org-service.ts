@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type { Clock, Db, Mailer, UserDirectory } from "./ports/index.js";
-import { AppError } from "./errors.js";
+import { AppError, isAppError } from "./errors.js";
 import { assertPermission } from "./authz.js";
 import {
   OrgSchema,
@@ -74,39 +74,44 @@ export class OrgService {
       createdAt: now,
     });
 
-    await this.db.put({
-      item: {
-        PK: orgPk(orgId),
-        SK: metaSk(),
-        GSI1PK: `ORGNAME#${org.name.toUpperCase()}`,
-        GSI1SK: orgId,
-        entityType: "Org",
-        ...org,
-      },
-      conditionExpression: "attribute_not_exists(PK)",
-    });
-    await this.db.put({
-      item: {
-        PK: orgPk(orgId),
-        SK: userSk(user.userId),
-        GSI1PK: `EMAIL#${user.email}`,
-        GSI1SK: user.userId,
-        entityType: "User",
-        ...user,
-      },
-      conditionExpression: "attribute_not_exists(PK)",
-    });
-    await this.db.put({
-      item: {
-        PK: userIdPk(user.userId),
-        SK: metaSk(),
-        entityType: "UserMembership",
-        userId: user.userId,
-        orgId,
-        role: user.role,
-        email: user.email,
-      },
-      conditionExpression: "attribute_not_exists(PK)",
+    await this.db.transactWrite({
+      puts: [
+        {
+          item: {
+            PK: orgPk(orgId),
+            SK: metaSk(),
+            GSI1PK: `ORGNAME#${org.name.toUpperCase()}`,
+            GSI1SK: orgId,
+            entityType: "Org",
+            ...org,
+          },
+          conditionExpression: "attribute_not_exists(PK)",
+        },
+        {
+          item: {
+            PK: orgPk(orgId),
+            SK: userSk(user.userId),
+            GSI1PK: `EMAIL#${user.email}`,
+            GSI1SK: user.userId,
+            entityType: "User",
+            ...user,
+          },
+          conditionExpression: "attribute_not_exists(PK)",
+        },
+        {
+          item: {
+            PK: userIdPk(user.userId),
+            SK: metaSk(),
+            entityType: "UserMembership",
+            userId: user.userId,
+            orgId,
+            role: user.role,
+            email: user.email,
+          },
+          // Race-safe: only one bootstrap wins the USERID# membership row.
+          conditionExpression: "attribute_not_exists(PK)",
+        },
+      ],
     });
 
     return { org, user };
@@ -279,6 +284,13 @@ export class OrgService {
     });
     const emailUser = byEmail.items.find((item) => item.entityType === "User");
     if (emailUser) {
+      if (String(emailUser.userId) !== input.userId) {
+        throw new AppError(
+          "CONFLICT",
+          "This email is already linked to another AidSentry account. Sign in with that account or use a different email.",
+          409,
+        );
+      }
       const orgId = String(emailUser.orgId);
       const orgItem = await this.db.get(orgPk(orgId), metaSk());
       if (orgItem?.entityType === "Org") {
@@ -290,25 +302,35 @@ export class OrgService {
       }
     }
 
-    const created = await this.createOrgWithOwner({
-      orgName: input.orgName,
-      owner: {
-        userId: input.userId,
-        email: input.email,
-        name: input.name,
-      },
-    });
-
-    if (this.userDirectory) {
-      await this.userDirectory.setUserOrgClaims({
-        userId: input.userId,
-        orgId: created.org.orgId,
-        role: "owner",
+    try {
+      const created = await this.createOrgWithOwner({
+        orgName: input.orgName,
+        owner: {
+          userId: input.userId,
+          email: input.email,
+          name: input.name,
+        },
       });
-      await this.userDirectory.addUserToGroup({ userId: input.userId, group: "owner" });
-    }
 
-    return { ...created, alreadyProvisioned: false };
+      if (this.userDirectory) {
+        await this.userDirectory.setUserOrgClaims({
+          userId: input.userId,
+          orgId: created.org.orgId,
+          role: "owner",
+        });
+        await this.userDirectory.addUserToGroup({ userId: input.userId, group: "owner" });
+      }
+
+      return { ...created, alreadyProvisioned: false };
+    } catch (error) {
+      if (isAppError(error) && error.code === "CONFLICT") {
+        const raced = await this.findMembershipByUserId(input.userId);
+        if (raced) {
+          return { ...raced, alreadyProvisioned: true };
+        }
+      }
+      throw error;
+    }
   }
 
   async updateUserRole(claims: AuthClaims, userId: string, role: Role): Promise<User> {

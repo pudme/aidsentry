@@ -3,8 +3,10 @@ import { AppError, isAppError, type AuthClaims, type VerifiedIdentity } from "@a
 import { ZodError } from "zod";
 import type { AppDeps } from "./deps.js";
 import { SECURITY_HEADERS } from "./security-headers.js";
+import { adminRoutes } from "./routes/admin.js";
 import { authRoutes } from "./routes/auth.js";
 import { orgRoutes } from "./routes/org.js";
+import { publicRoutes } from "./routes/public.js";
 
 export type ApiEnv = {
   Variables: {
@@ -101,6 +103,8 @@ export function createApp(deps: AppDeps): Hono<ApiEnv> {
 
   app.route("/", authRoutes());
   app.route("/", orgRoutes());
+  app.route("/", publicRoutes());
+  app.route("/", adminRoutes());
 
   app.notFound((c) => c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404));
 
@@ -112,7 +116,8 @@ export function createApp(deps: AppDeps): Hono<ApiEnv> {
       );
     }
     if (isAppError(error)) {
-      return c.json(error.toClientJSON(), error.status as 400);
+      const status = error.status as 400 | 401 | 403 | 404 | 409 | 429 | 500;
+      return c.json(error.toClientJSON(), status);
     }
     console.error("Unhandled error", error instanceof Error ? error.message : "unknown");
     return c.json(new AppError("INTERNAL", "Something went wrong", 500).toClientJSON(), 500);

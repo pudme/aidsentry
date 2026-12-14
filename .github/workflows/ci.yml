@@ -62,6 +62,12 @@ jobs:
           AIDSENTRY_MODE: local
           API_PORT: "4317"
           WEB_PORT: "4318"
+          APP_URL: http://127.0.0.1:4318
+
+      - name: Lighthouse CI (Home a11y + SEO)
+        run: pnpm --filter @aidsentry/web run lighthouse
+        env:
+          APP_URL: http://127.0.0.1:4320
 
       - name: CDK synth + cdk-nag
         run: pnpm synth

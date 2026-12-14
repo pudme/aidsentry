@@ -5,6 +5,7 @@ import {
   GetCommand,
   PutCommand,
   QueryCommand,
+  TransactWriteCommand,
 } from "@aws-sdk/lib-dynamodb";
 import {
   AppError,
@@ -13,6 +14,7 @@ import {
   type PutItemInput,
   type QueryInput,
   type QueryResult,
+  type TransactWriteInput,
 } from "@aidsentry/core";
 
 export interface AwsDynamoDbOptions {
@@ -51,6 +53,31 @@ export class AwsDynamoDb implements Db {
       );
     } catch (error) {
       if (error instanceof Error && error.name === "ConditionalCheckFailedException") {
+        throw new AppError("CONFLICT", "Item already exists", 409);
+      }
+      throw error;
+    }
+  }
+
+  async transactWrite(input: TransactWriteInput): Promise<void> {
+    try {
+      await this.doc.send(
+        new TransactWriteCommand({
+          TransactItems: input.puts.map((put) => ({
+            Put: {
+              TableName: this.tableName,
+              Item: put.item,
+              ...(put.conditionExpression ? { ConditionExpression: put.conditionExpression } : {}),
+            },
+          })),
+        }),
+      );
+    } catch (error) {
+      if (
+        error instanceof Error &&
+        (error.name === "TransactionCanceledException" ||
+          error.name === "ConditionalCheckFailedException")
+      ) {
         throw new AppError("CONFLICT", "Item already exists", 409);
       }
       throw error;

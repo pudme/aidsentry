@@ -5,6 +5,7 @@ import {
   type PutItemInput,
   type QueryInput,
   type QueryResult,
+  type TransactWriteInput,
 } from "@aidsentry/core";
 
 function itemKey(pk: string, sk: string): string {
@@ -24,6 +25,18 @@ export class InMemoryDb implements Db {
       throw new AppError("CONFLICT", "Item already exists", 409);
     }
     this.items.set(key, structuredClone(input.item));
+  }
+
+  async transactWrite(input: TransactWriteInput): Promise<void> {
+    for (const put of input.puts) {
+      const key = itemKey(put.item.PK, put.item.SK);
+      if (put.conditionExpression?.includes("attribute_not_exists") && this.items.has(key)) {
+        throw new AppError("CONFLICT", "Item already exists", 409);
+      }
+    }
+    for (const put of input.puts) {
+      this.items.set(itemKey(put.item.PK, put.item.SK), structuredClone(put.item));
+    }
   }
 
   async delete(pk: string, sk: string): Promise<void> {

@@ -55,6 +55,7 @@ const api = new ApiStack(app, `AidSentry-Api-${config.stage}`, {
   appUrlParamName: data.appUrlParamName,
   fromEmailParamName: data.fromEmailParamName,
   supportEmailParamName: data.supportEmailParamName,
+  unsubscribeSigningSecretParamName: data.unsubscribeSigningSecretParamName,
 });
 
 new WebStack(app, `AidSentry-Web-${config.stage}`, {

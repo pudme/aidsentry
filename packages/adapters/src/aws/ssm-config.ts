@@ -4,12 +4,14 @@ export interface ColdStartConfig {
   appUrl: string;
   fromEmail: string;
   supportEmail: string;
+  unsubscribeSigningSecret?: string;
 }
 
 export interface LoadColdStartConfigInput {
   appUrlParam: string;
   fromEmailParam: string;
   supportEmailParam: string;
+  unsubscribeSigningSecretParam?: string;
   region?: string;
   client?: SSMClient;
 }
@@ -53,6 +55,11 @@ export async function loadColdStartConfig(
     appUrl: await getRequired(input.appUrlParam),
     fromEmail: await getRequired(input.fromEmailParam),
     supportEmail: await getRequired(input.supportEmailParam),
+    ...(input.unsubscribeSigningSecretParam
+      ? {
+          unsubscribeSigningSecret: await getRequired(input.unsubscribeSigningSecretParam),
+        }
+      : {}),
   };
   return cached;
 }

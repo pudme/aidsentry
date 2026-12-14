@@ -11,7 +11,7 @@ import {
   AwsUserDirectory,
   loadColdStartConfig,
 } from "@aidsentry/adapters/aws";
-import { OrgService } from "@aidsentry/core";
+import { LeadService, OrgService } from "@aidsentry/core";
 import type { AppDeps } from "./deps.js";
 
 export interface AwsLambdaRequestContext {
@@ -26,6 +26,14 @@ function requireEnv(name: string): string {
     throw new Error(`Missing required env var ${name}`);
   }
   return value;
+}
+
+function parseAdminEmails(): string[] {
+  const raw = process.env.ADMIN_EMAILS ?? "";
+  return raw
+    .split(",")
+    .map((e) => e.trim().toLowerCase())
+    .filter(Boolean);
 }
 
 let cachedDeps: Promise<AppDeps> | undefined;
@@ -54,11 +62,13 @@ async function buildAwsDeps(): Promise<AppDeps> {
   const appUrlParam = requireEnv("APP_URL_PARAM");
   const fromEmailParam = requireEnv("FROM_EMAIL_PARAM");
   const supportEmailParam = requireEnv("SUPPORT_EMAIL_PARAM");
+  const unsubscribeSigningSecretParam = requireEnv("UNSUBSCRIBE_SIGNING_SECRET_PARAM");
 
   const cold = await loadColdStartConfig({
     appUrlParam,
     fromEmailParam,
     supportEmailParam,
+    unsubscribeSigningSecretParam,
     region,
   });
 
@@ -67,6 +77,11 @@ async function buildAwsDeps(): Promise<AppDeps> {
   const mailer = new AwsSesMailer({ defaultFrom: cold.fromEmail, region });
   const userDirectory = new AwsUserDirectory({ userPoolId, region });
   const orgService = new OrgService(db, mailer, clock, cold.appUrl, userDirectory);
+  const signingSecret = cold.unsubscribeSigningSecret;
+  if (!signingSecret) {
+    throw new Error("SSM unsubscribe signing secret is required for the API Lambda");
+  }
+  const leadService = new LeadService(db, mailer, clock, cold.appUrl, signingSecret);
 
   const cognitoVerifier = new AwsCognitoAuthVerifier({
     userPoolId,
@@ -101,8 +116,11 @@ async function buildAwsDeps(): Promise<AppDeps> {
       roleArn: process.env.SCHEDULER_ROLE_ARN ?? "arn:aws:iam::000000000000:role/placeholder",
     }),
     orgService,
+    leadService,
     fromEmail: cold.fromEmail,
     supportEmail: cold.supportEmail,
     appUrl: cold.appUrl,
+    signingSecret,
+    adminEmails: parseAdminEmails(),
   };
 }

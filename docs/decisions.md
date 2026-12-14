@@ -1,5 +1,17 @@
 # Decisions
 
+## 2026-03-22 — Public quiz lead capture without Turnstile (yet)
+
+**Decision:** Phase 2 public quiz uses per-IP DynamoDB counters (10/min), a honeypot field, and a minimum form-open timing check. Cloudflare Turnstile stays behind a flag (off).
+
+**Why:** No cloud accounts yet; still need spam resistance that works in local CI. Turnstile can flip on after deploy.
+
+## 2026-03-22 — Admin leads via email allowlist
+
+**Decision:** `/api/admin/leads` requires a signed-in user whose email is in `ADMIN_EMAILS` / `config.adminEmails`.
+
+**Why:** Cheapest internal admin gate before a dedicated staff role exists.
+
 ## 2026-03-22 — Cognito FeaturePlan.ESSENTIALS + Pre Token Generation V2_0
 
 **Decision:** User pool uses `FeaturePlan.ESSENTIALS` (not Lite or Plus) and registers pre-token generation via `userPool.addTrigger(UserPoolOperation.PRE_TOKEN_GENERATION_CONFIG, fn, LambdaVersion.V2_0)` returning `claimsAndScopeOverrideDetails` for both access and ID tokens (`orgId` / `role`).

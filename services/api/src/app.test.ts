@@ -9,7 +9,7 @@ import {
   LocalUserDirectory,
   SystemClock,
 } from "@aidsentry/adapters/local";
-import { LocalAuthService, OrgService } from "@aidsentry/core";
+import { LeadService, LocalAuthService, OrgService, QUIZ_QUESTIONS } from "@aidsentry/core";
 import { createApp } from "./app.js";
 import type { AppDeps } from "./deps.js";
 
@@ -19,6 +19,13 @@ function testDeps(mode: "local" | "aws" = "local"): AppDeps {
   const localMailer = new LocalMailer("/tmp/aidsentry-test-outbox", "noreply@aidsentry.local");
   const userDirectory = new LocalUserDirectory(db);
   const orgService = new OrgService(db, localMailer, clock, "http://127.0.0.1:4318", userDirectory);
+  const leadService = new LeadService(
+    db,
+    localMailer,
+    clock,
+    "http://127.0.0.1:4318",
+    "test-secret",
+  );
   const localAuthService = new LocalAuthService(db, clock, "test-secret", orgService);
   const localAuth = new LocalAuthVerifier("test-secret");
   return {
@@ -38,13 +45,20 @@ function testDeps(mode: "local" | "aws" = "local"): AppDeps {
     clock,
     scheduler: new LocalScheduler(),
     orgService,
+    leadService,
     localAuthService: mode === "local" ? localAuthService : undefined,
     localAuth: mode === "local" ? localAuth : undefined,
     localMailer: mode === "local" ? localMailer : undefined,
     fromEmail: "noreply@aidsentry.local",
     supportEmail: "support@aidsentry.local",
     appUrl: "http://127.0.0.1:4318",
+    signingSecret: "test-secret",
+    adminEmails: ["owner@riverside-cosmetology.example"],
   };
+}
+
+function quizAnswersAll(value: "yes" | "no" | "not_sure" = "no") {
+  return QUIZ_QUESTIONS.map((q) => ({ questionId: q.id, value }));
 }
 
 async function signupOwner(deps: AppDeps, email: string, orgName: string) {
@@ -287,5 +301,102 @@ describe("auth and tenant isolation", () => {
 
     const membership = await deps.orgService.findMembershipByUserId(userId);
     expect(membership?.org.orgId).toBe(firstBody.org.orgId);
+  });
+
+  it("bootstrap returns 409 when email belongs to another userId", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    await deps.orgService.bootstrapOrgForUser({
+      userId: "user_existing",
+      email: "taken@school.test",
+      name: "Existing",
+      orgName: "Existing School",
+    });
+    deps.auth = {
+      verifyAccessToken: async () => ({
+        userId: "user_new",
+        email: "taken@school.test",
+      }),
+    };
+    const res = await app.request("/api/org/bootstrap", {
+      method: "POST",
+      headers: {
+        authorization: "Bearer t",
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ orgName: "New School", name: "New Owner" }),
+    });
+    expect(res.status).toBe(409);
+  });
+});
+
+describe("public quiz", () => {
+  it("scores a quiz and emails a gap report with unsubscribe link", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    const res = await app.request("/api/public/quiz", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.10" },
+      body: JSON.stringify({
+        answers: quizAnswersAll("no"),
+        email: "lead@school.test",
+        school: "Lead Test School",
+        consent: true,
+        formOpenedAt: Date.now() - 10_000,
+        companyWebsite: "",
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { emailed: boolean; score: number };
+    expect(body.emailed).toBe(true);
+    expect(body.score).toBe(0);
+    const mailer = deps.localMailer;
+    expect(mailer).toBeTruthy();
+    if (!mailer) throw new Error("expected localMailer");
+    const emails = await mailer.list();
+    const report = emails.find((e) => e.to === "lead@school.test");
+    expect(report?.text).toContain("Unsubscribe");
+    expect(report?.text).toMatch(/\/api\/public\/unsubscribe\?token=/);
+  });
+
+  it("silently drops honeypot submissions", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    const res = await app.request("/api/public/quiz", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "203.0.113.11" },
+      body: JSON.stringify({
+        answers: quizAnswersAll("yes"),
+        formOpenedAt: Date.now() - 10_000,
+        companyWebsite: "https://bot.example",
+      }),
+    });
+    expect(res.status).toBe(200);
+    const body = (await res.json()) as { ignored?: boolean };
+    expect(body.ignored).toBe(true);
+  });
+
+  it("returns 429 on the 11th submit within a minute from one IP", async () => {
+    const deps = testDeps();
+    const app = createApp(deps);
+    const payload = {
+      answers: quizAnswersAll("yes"),
+      formOpenedAt: Date.now() - 10_000,
+      companyWebsite: "",
+    };
+    for (let i = 0; i < 10; i += 1) {
+      const res = await app.request("/api/public/quiz", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.20" },
+        body: JSON.stringify(payload),
+      });
+      expect(res.status).toBe(200);
+    }
+    const limited = await app.request("/api/public/quiz", {
+      method: "POST",
+      headers: { "content-type": "application/json", "x-forwarded-for": "198.51.100.20" },
+      body: JSON.stringify(payload),
+    });
+    expect(limited.status).toBe(429);
   });
 });

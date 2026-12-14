@@ -1,25 +1,25 @@
-# Threat model (Phase 0)
+# Threat model (Phase 1)
 
-One-page STRIDE sketch for the AidSentry MVP. Updated each phase.
+One-page STRIDE sketch. Updated each phase.
 
-| Asset                               | Spoofing              | Tampering                  | Repudiation         | Info disclosure          | DoS                   | Elevation                |
-| ----------------------------------- | --------------------- | -------------------------- | ------------------- | ------------------------ | --------------------- | ------------------------ |
-| Tenant data (org-prefixed DynamoDB) | JWT orgId forged      | Cross-tenant writes        | Missing audit log   | Wrong org query          | Hot partition / abuse | Role escalation          |
-| Evidence files                      | Stolen presign URL    | Object overwrite           | No upload audit     | Public bucket / open URL | Large uploads         | Path escape across orgs  |
-| Auth tokens                         | Local JWT secret leak | Token reuse                | No refresh rotation | Tokens in logs           | Login brute force     | custom:orgId writable    |
-| Stripe webhooks                     | Unsigned events       | Replay                     | Missing idempotency | Price IDs from client    | Flooded webhook       | Plan upgrade without pay |
-| Generated docs                      | N/A                   | Template/answer hash drift | No approval trail   | Student PII in free text | Render storms         | N/A                      |
-| Public quiz / leads                 | Bot signup            | Answer mutation            | Consent missing     | Lead email dump          | Form spam             | N/A                      |
+| Asset           | Spoofing              | Tampering                  | Repudiation         | Info disclosure   | DoS               | Elevation                       |
+| --------------- | --------------------- | -------------------------- | ------------------- | ----------------- | ----------------- | ------------------------------- |
+| Tenant data     | JWT orgId forged      | Cross-tenant writes        | Missing audit log   | Wrong org query   | Hot partition     | Role escalation                 |
+| Auth tokens     | Local JWT secret leak | Token reuse                | No refresh rotation | Tokens in logs    | Login brute force | custom:orgId writable by client |
+| Invites         | Forged invite accept  | Role change by contributor | No invite audit     | Invite email dump | Invite spam       | Contributor invites admin       |
+| Evidence files  | Stolen presign URL    | Object overwrite           | No upload audit     | Public bucket     | Large uploads     | Path escape                     |
+| Stripe webhooks | Unsigned events       | Replay                     | Missing idempotency | Client price IDs  | Flooded webhook   | Free plan upgrade               |
+| Public quiz     | Bot signup            | Answer mutation            | Consent missing     | Lead email dump   | Form spam         | N/A                             |
 
-## Phase 0 mitigations in place
+## Phase 1 mitigations
 
-- Port/adapters boundary so AWS never runs in local mode by accident.
-- Security headers on local API and Vite.
-- Cross-site write refusal when `Sec-Fetch-Site` is present and not `same-origin`/`none`.
-- In-memory DB test proving org A keys cannot read org B items.
-- CDK skeleton: CMK, DynamoDB PITR, S3 BPA + SSL, cdk-nag AwsSolutions.
+- Cognito MFA required (TOTP); local fake MFA gated by `AIDSENTRY_MODE=local`.
+- CDK assertion: app client cannot write `custom:orgId`.
+- API `requireAuth` + orgId from JWT only; cross-org reads return 404.
+- Declarative role permissions: auditor/contributor cannot invite or patch org.
+- CloudFront response headers policy (CSP, nosniff, frame-ancestors none).
+- CMK + BPA + PITR on data plane; budgets at $20/$50.
 
-## Explicit non-goals this phase
+## Still open (later phases)
 
-- Cognito pool, API Gateway, CloudFront, SES identities (later phases).
-- Real Stripe / Turnstile / WAF (flags off / fixtures only).
+- Refresh token rotation enforcement tests, Turnstile, WAF flag, full AuditLog on every write, evidence upload pipeline.

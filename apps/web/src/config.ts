@@ -17,10 +17,17 @@ export async function loadConfig(): Promise<RuntimeConfig> {
   if (cached) {
     return cached;
   }
-  const response = await fetch("/config.local.json", { cache: "no-store" });
-  if (!response.ok) {
-    throw new Error("Failed to load runtime config");
+  const paths = ["/config.json", "/config.local.json"];
+  let lastError: unknown;
+  for (const path of paths) {
+    try {
+      const response = await fetch(path, { cache: "no-store" });
+      if (!response.ok) continue;
+      cached = (await response.json()) as RuntimeConfig;
+      return cached;
+    } catch (error) {
+      lastError = error;
+    }
   }
-  cached = (await response.json()) as RuntimeConfig;
-  return cached;
+  throw lastError instanceof Error ? lastError : new Error("Failed to load runtime config");
 }

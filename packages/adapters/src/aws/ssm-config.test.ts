@@ -1,0 +1,57 @@
+import { beforeEach, describe, expect, it } from "vitest";
+import { mockClient } from "aws-sdk-client-mock";
+import { GetParameterCommand, SSMClient } from "@aws-sdk/client-ssm";
+import { clearColdStartConfigCache, loadColdStartConfig } from "./ssm-config.js";
+
+const ssmMock = mockClient(SSMClient);
+
+describe("loadColdStartConfig", () => {
+  beforeEach(() => {
+    ssmMock.reset();
+    clearColdStartConfigCache();
+  });
+
+  it("loads appUrl/fromEmail/supportEmail once and caches", async () => {
+    ssmMock.on(GetParameterCommand).callsFake((input) => {
+      const name = String(input.Name);
+      if (name.endsWith("/appUrl")) return { Parameter: { Value: "https://d123.cloudfront.net" } };
+      if (name.endsWith("/fromEmail")) return { Parameter: { Value: "noreply@school.test" } };
+      if (name.endsWith("/supportEmail")) return { Parameter: { Value: "support@school.test" } };
+      return { Parameter: { Value: "" } };
+    });
+
+    const client = new SSMClient({ region: "us-east-1" });
+    const first = await loadColdStartConfig({
+      appUrlParam: "/aidsentry/dev/appUrl",
+      fromEmailParam: "/aidsentry/dev/fromEmail",
+      supportEmailParam: "/aidsentry/dev/supportEmail",
+      client,
+    });
+    const second = await loadColdStartConfig({
+      appUrlParam: "/aidsentry/dev/appUrl",
+      fromEmailParam: "/aidsentry/dev/fromEmail",
+      supportEmailParam: "/aidsentry/dev/supportEmail",
+      client,
+    });
+
+    expect(first).toEqual({
+      appUrl: "https://d123.cloudfront.net",
+      fromEmail: "noreply@school.test",
+      supportEmail: "support@school.test",
+    });
+    expect(second).toBe(first);
+    expect(ssmMock.commandCalls(GetParameterCommand)).toHaveLength(3);
+  });
+
+  it("throws when a parameter is unset", async () => {
+    ssmMock.on(GetParameterCommand).resolves({ Parameter: { Value: "unset" } });
+    await expect(
+      loadColdStartConfig({
+        appUrlParam: "/aidsentry/dev/appUrl",
+        fromEmailParam: "/aidsentry/dev/fromEmail",
+        supportEmailParam: "/aidsentry/dev/supportEmail",
+        client: new SSMClient({ region: "us-east-1" }),
+      }),
+    ).rejects.toThrow(/missing or unset/);
+  });
+});

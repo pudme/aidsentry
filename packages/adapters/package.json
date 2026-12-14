@@ -14,17 +14,20 @@
   },
   "dependencies": {
     "@aidsentry/core": "workspace:*",
+    "@aws-sdk/client-cognito-identity-provider": "^3.932.0",
     "@aws-sdk/client-dynamodb": "^3.932.0",
     "@aws-sdk/client-eventbridge": "^3.932.0",
     "@aws-sdk/client-s3": "^3.932.0",
     "@aws-sdk/client-scheduler": "^3.932.0",
     "@aws-sdk/client-ses": "^3.932.0",
+    "@aws-sdk/client-ssm": "^3.932.0",
     "@aws-sdk/lib-dynamodb": "^3.932.0",
     "@aws-sdk/s3-request-presigner": "^3.932.0",
     "jose": "^6.1.0",
     "stripe": "^19.3.0"
   },
   "devDependencies": {
+    "aws-sdk-client-mock": "^4.1.0",
     "typescript": "^5.9.3",
     "vitest": "^5.1.2"
   }

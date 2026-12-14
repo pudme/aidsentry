@@ -6,29 +6,34 @@ import {
   LocalMailer,
   LocalPayments,
   LocalScheduler,
+  LocalUserDirectory,
   SystemClock,
   tryConnectLocalDynamoDb,
 } from "@aidsentry/adapters/local";
-import type {
-  AuthVerifier,
-  Clock,
-  Db,
-  FileStore,
-  Mailer,
-  Payments,
-  Scheduler,
+import {
+  LocalAuthService,
+  OrgService,
+  type AuthVerifier,
+  type Clock,
+  type Db,
+  type FileStore,
+  type Mailer,
+  type Payments,
+  type Scheduler,
 } from "@aidsentry/core";
 
 export interface AppDeps {
   mode: "local" | "aws";
   db: Db;
-  dbBackend: "memory" | "dynamodb-local";
+  dbBackend: "memory" | "dynamodb-local" | "dynamodb";
   files: FileStore;
   mailer: LocalMailer | Mailer;
-  auth: LocalAuthVerifier | AuthVerifier;
+  auth: AuthVerifier;
   payments: Payments;
   clock: Clock;
   scheduler: Scheduler;
+  orgService: OrgService;
+  localAuthService?: LocalAuthService;
   localAuth?: LocalAuthVerifier;
   localMailer?: LocalMailer;
   fromEmail: string;
@@ -46,8 +51,8 @@ function requireLocalMode(): void {
 export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
   requireLocalMode();
 
-  const fromEmail = process.env.FROM_EMAIL ?? "noreply@example.com";
-  const supportEmail = process.env.SUPPORT_EMAIL ?? "support@example.com";
+  const fromEmail = process.env.FROM_EMAIL ?? "noreply@aidsentry.local";
+  const supportEmail = process.env.SUPPORT_EMAIL ?? "support@aidsentry.local";
   const appUrl = process.env.APP_URL ?? "http://127.0.0.1:4318";
   const jwtSecret = process.env.LOCAL_JWT_SECRET ?? "dev-only-change-me-not-a-secret";
   const outboxDir = path.join(repoRoot, ".local", "outbox");
@@ -58,12 +63,17 @@ export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
     endpoint: process.env.DYNAMODB_ENDPOINT ?? "http://127.0.0.1:8000",
   });
 
-  const localAuth = new LocalAuthVerifier(jwtSecret);
+  const db = dynamo ?? new InMemoryDb();
+  const clock = new SystemClock();
   const localMailer = new LocalMailer(outboxDir, fromEmail);
+  const userDirectory = new LocalUserDirectory(db);
+  const orgService = new OrgService(db, localMailer, clock, appUrl, userDirectory);
+  const localAuthService = new LocalAuthService(db, clock, jwtSecret, orgService);
+  const localAuth = new LocalAuthVerifier(jwtSecret);
 
   return {
     mode: "local",
-    db: dynamo ?? new InMemoryDb(),
+    db,
     dbBackend: dynamo ? "dynamodb-local" : "memory",
     files: new LocalFileStore({
       rootDir: s3Dir,
@@ -71,10 +81,14 @@ export async function createLocalDeps(repoRoot: string): Promise<AppDeps> {
       publicBaseUrl: process.env.API_PUBLIC_URL ?? "http://127.0.0.1:4317",
     }),
     mailer: localMailer,
-    auth: localAuth,
+    auth: {
+      verifyAccessToken: async (token: string) => localAuthService.verifyAccessToken(token),
+    },
     payments: new LocalPayments(),
-    clock: new SystemClock(),
+    clock,
     scheduler: new LocalScheduler(),
+    orgService,
+    localAuthService,
     localAuth,
     localMailer,
     fromEmail,

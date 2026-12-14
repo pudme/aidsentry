@@ -14,14 +14,11 @@ export default defineConfig({
         target: `http://127.0.0.1:${apiPort}`,
         changeOrigin: true,
       },
-      "/config.json": {
-        target: `http://127.0.0.1:${process.env.WEB_PORT ?? 4318}`,
-        bypass: () => "/config.local.json",
-      },
     },
     headers: {
+      // Vite HMR needs inline/eval in local dev. CloudFront ResponseHeadersPolicy stays strict.
       "Content-Security-Policy":
-        "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self'; connect-src 'self'; form-action 'self'",
+        "default-src 'self'; base-uri 'self'; frame-ancestors 'none'; object-src 'none'; img-src 'self' data:; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline' 'unsafe-eval'; connect-src 'self' ws: wss:; form-action 'self'",
       "X-Content-Type-Options": "nosniff",
       "Referrer-Policy": "strict-origin-when-cross-origin",
       "X-Frame-Options": "DENY",

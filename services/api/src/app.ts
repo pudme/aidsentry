@@ -1,11 +1,16 @@
 import { Hono } from "hono";
-import { AppError, isAppError } from "@aidsentry/core";
+import { AppError, isAppError, type AuthClaims, type VerifiedIdentity } from "@aidsentry/core";
+import { ZodError } from "zod";
 import type { AppDeps } from "./deps.js";
 import { SECURITY_HEADERS } from "./security-headers.js";
+import { authRoutes } from "./routes/auth.js";
+import { orgRoutes } from "./routes/org.js";
 
 export type ApiEnv = {
   Variables: {
     deps: AppDeps;
+    identity?: VerifiedIdentity;
+    claims?: AuthClaims;
   };
 };
 
@@ -18,12 +23,16 @@ export function createApp(deps: AppDeps): Hono<ApiEnv> {
       c.header(key, value);
     }
 
-    // Block cross-site state-changing requests when Sec-Fetch-Site is present and not same-origin/none.
     if (c.req.method !== "GET" && c.req.method !== "HEAD" && c.req.method !== "OPTIONS") {
       const site = c.req.header("sec-fetch-site");
       if (site !== undefined && site !== "same-origin" && site !== "none") {
         return c.json({ error: { code: "FORBIDDEN", message: "Cross-site write blocked" } }, 403);
       }
+    }
+
+    const contentLength = c.req.header("content-length");
+    if (contentLength && Number(contentLength) > 256 * 1024) {
+      return c.json({ error: { code: "VALIDATION", message: "Request body too large" } }, 413);
     }
 
     await next();
@@ -90,9 +99,18 @@ export function createApp(deps: AppDeps): Hono<ApiEnv> {
     return c.json({ ok: true, messageId: result.messageId });
   });
 
+  app.route("/", authRoutes());
+  app.route("/", orgRoutes());
+
   app.notFound((c) => c.json({ error: { code: "NOT_FOUND", message: "Not found" } }, 404));
 
   app.onError((error, c) => {
+    if (error instanceof ZodError) {
+      return c.json(
+        new AppError("VALIDATION", "Invalid request", 400, error.flatten()).toClientJSON(),
+        400,
+      );
+    }
     if (isAppError(error)) {
       return c.json(error.toClientJSON(), error.status as 400);
     }

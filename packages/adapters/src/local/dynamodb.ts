@@ -20,8 +20,10 @@ import {
   type PutItemInput,
   type QueryInput,
   type QueryResult,
+  type IncrementBelowLimitInput,
   type TransactWriteInput,
 } from "@aidsentry/core";
+import { incrementBelowLimitWith } from "../shared/increment-below-limit.js";
 
 export interface LocalDynamoDbOptions {
   tableName: string;
@@ -145,6 +147,10 @@ export class LocalDynamoDb implements Db {
       }
       throw error;
     }
+  }
+
+  async incrementBelowLimit(input: IncrementBelowLimitInput): Promise<boolean> {
+    return incrementBelowLimitWith(this.doc, this.tableName, input);
   }
 
   async delete(pk: string, sk: string): Promise<void> {

@@ -3,6 +3,7 @@ export type { AuthVerifier } from "./auth-verifier.js";
 export type {
   Db,
   DbItem,
+  IncrementBelowLimitInput,
   PutItemInput,
   QueryInput,
   QueryResult,

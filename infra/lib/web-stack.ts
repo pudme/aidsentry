@@ -104,6 +104,42 @@ export class WebStack extends cdk.Stack {
 
     const apiDomain = cdk.Fn.select(2, cdk.Fn.split("/", props.httpApi.apiEndpoint));
 
+    // CloudFront only forwards Authorization when it is in the cache key, and a cache key with
+    // headers needs maxTtl > 0. Default TTL 0 plus the API's `Cache-Control: no-store` keeps
+    // every response uncached.
+    const apiCachePolicy = new cloudfront.CachePolicy(this, "ApiCachePolicy", {
+      comment:
+        "AidSentry /api/*: forward Authorization + query, never cache (origin sends no-store)",
+      minTtl: cdk.Duration.seconds(0),
+      defaultTtl: cdk.Duration.seconds(0),
+      maxTtl: cdk.Duration.seconds(1),
+      headerBehavior: cloudfront.CacheHeaderBehavior.allowList("Authorization"),
+      queryStringBehavior: cloudfront.CacheQueryStringBehavior.all(),
+      cookieBehavior: cloudfront.CacheCookieBehavior.none(),
+    });
+
+    // Allowlist (not "all viewer"): CloudFront-Viewer-Address is set by CloudFront itself and is
+    // the only client IP the API trusts. Host is excluded so API Gateway sees its own hostname.
+    const apiOriginRequestPolicy = new cloudfront.OriginRequestPolicy(
+      this,
+      "ApiOriginRequestPolicy",
+      {
+        comment: "AidSentry /api/*: viewer IP via CloudFront-Viewer-Address",
+        headerBehavior: cloudfront.OriginRequestHeaderBehavior.allowList(
+          "CloudFront-Viewer-Address",
+          "Content-Type",
+          "Accept",
+          "Origin",
+          "Referer",
+          "Sec-Fetch-Site",
+          "Stripe-Signature",
+          "User-Agent",
+        ),
+        queryStringBehavior: cloudfront.OriginRequestQueryStringBehavior.none(),
+        cookieBehavior: cloudfront.OriginRequestCookieBehavior.none(),
+      },
+    );
+
     this.distribution = new cloudfront.Distribution(this, "Distribution", {
       defaultBehavior: {
         origin: origins.S3BucketOrigin.withOriginAccessControl(this.webBucket),
@@ -118,8 +154,8 @@ export class WebStack extends cdk.Stack {
           }),
           viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
           allowedMethods: cloudfront.AllowedMethods.ALLOW_ALL,
-          cachePolicy: cloudfront.CachePolicy.CACHING_DISABLED,
-          originRequestPolicy: cloudfront.OriginRequestPolicy.ALL_VIEWER_EXCEPT_HOST_HEADER,
+          cachePolicy: apiCachePolicy,
+          originRequestPolicy: apiOriginRequestPolicy,
           responseHeadersPolicy: headers,
         },
       },

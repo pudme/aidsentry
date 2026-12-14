@@ -2,6 +2,7 @@ import {
   AppError,
   type Db,
   type DbItem,
+  type IncrementBelowLimitInput,
   type PutItemInput,
   type QueryInput,
   type QueryResult,
@@ -37,6 +38,23 @@ export class InMemoryDb implements Db {
     for (const put of input.puts) {
       this.items.set(itemKey(put.item.PK, put.item.SK), structuredClone(put.item));
     }
+  }
+
+  /** Synchronous check-and-set, so concurrent callers on one event loop cannot overshoot. */
+  async incrementBelowLimit(input: IncrementBelowLimitInput): Promise<boolean> {
+    const key = itemKey(input.pk, input.sk);
+    const existing = this.items.get(key);
+    const count = existing ? Number(existing.count ?? 0) : 0;
+    if (count >= input.limit) {
+      return false;
+    }
+    this.items.set(key, {
+      ...(existing ?? { PK: input.pk, SK: input.sk }),
+      entityType: input.entityType,
+      count: count + 1,
+      ttl: input.ttl,
+    });
+    return true;
   }
 
   async delete(pk: string, sk: string): Promise<void> {

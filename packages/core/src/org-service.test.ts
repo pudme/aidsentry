@@ -34,6 +34,10 @@ class TestDb implements Db {
     }
   }
 
+  async incrementBelowLimit(): Promise<boolean> {
+    return true;
+  }
+
   async delete(pk: string, sk: string): Promise<void> {
     this.items.delete(this.key(pk, sk));
   }
